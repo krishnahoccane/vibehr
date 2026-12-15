@@ -1,0 +1,113 @@
+@extends('layouts.admin')
+@section('title', "Application {$application->tracking_code} — Meridian HRMS")
+@section('breadcrumb', "HR Workspace / Applications / {$application->tracking_code}")
+
+@section('content')
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="lg:col-span-2 space-y-6">
+        <div class="bg-white border border-slate-200 rounded-lg p-6">
+            <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-4">
+                <div>
+                    <h1 class="font-display text-xl font-bold text-slate-900">{{ $application->full_name }}</h1>
+                    <p class="text-sm text-slate-600 mt-0.5">{{ $application->jobPosting->title }} · <span class="font-mono text-xs">{{ $application->tracking_code }}</span></p>
+                </div>
+                <div class="text-right">
+                    <div class="text-xs text-slate-500">Current Stage</div>
+                    <div class="text-sm font-semibold text-blue-700">{{ $application->status->label() }}</div>
+                </div>
+            </div>
+
+            <dl class="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                    <dt class="text-xs text-slate-500">Email Address</dt>
+                    <dd class="font-medium text-slate-900 mt-0.5">{{ $application->email }}</dd>
+                </div>
+                <div>
+                    <dt class="text-xs text-slate-500">Mobile (Firebase OTP)</dt>
+                    <dd class="font-mono text-slate-900 mt-0.5">
+                        {{ $application->mobile_number }}
+                        <span class="text-xs font-sans {{ $application->mobile_verified ? 'text-emerald-700' : 'text-amber-700' }}">
+                            ({{ $application->mobile_verified ? 'Verified' : 'Unverified' }})
+                        </span>
+                    </dd>
+                </div>
+                <div>
+                    <dt class="text-xs text-slate-500">Experience</dt>
+                    <dd class="text-slate-900 mt-0.5">{{ $application->experience_years }} years {{ $application->current_company ? "· {$application->current_company}" : '' }}</dd>
+                </div>
+                <div>
+                    <dt class="text-xs text-slate-500">Expected Compensation</dt>
+                    <dd class="text-slate-900 mt-0.5">{{ $application->expected_salary ?: 'Not specified' }}</dd>
+                </div>
+            </dl>
+
+            @if($application->cover_letter)
+                <div class="mt-5 pt-5 border-t border-slate-200">
+                    <div class="text-xs font-medium text-slate-500 mb-1.5">Candidate Statement</div>
+                    <p class="text-sm text-slate-700 whitespace-pre-line">{{ $application->cover_letter }}</p>
+                </div>
+            @endif
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-lg p-6">
+            <h2 class="font-display text-base font-semibold text-slate-900 mb-4">Workflow Audit Trail</h2>
+            <ol class="space-y-4">
+                @foreach($application->statusHistories as $entry)
+                    <li class="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="font-semibold text-slate-900">{{ \App\Enums\ApplicationStatus::from($entry->to_status)->label() }}</span>
+                            <span class="font-mono text-slate-500">{{ $entry->created_at->format('M d, Y H:i') }}</span>
+                        </div>
+                        <p class="text-sm text-slate-600 mt-1">{{ $entry->notes }}</p>
+                        <div class="text-xs text-slate-400 mt-1">
+                            Updated by {{ $entry->actor?->name ?? 'Candidate Portal' }} · {{ $entry->visible_to_candidate ? 'Visible to candidate' : 'Internal note' }}
+                        </div>
+                    </li>
+                @endforeach
+            </ol>
+        </div>
+    </div>
+
+    <div class="bg-white border border-slate-200 rounded-lg p-6 h-fit">
+        <h2 class="font-display text-base font-semibold text-slate-900 mb-1">Advance Workflow</h2>
+        <p class="text-xs text-slate-500 mb-4">Only valid next stages for {{ $application->status->label() }} are permitted.</p>
+
+        @if(count($allowedTransitions) > 0)
+            <form method="POST" action="{{ route('admin.applications.transition', $application) }}" class="space-y-4">
+                @csrf
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Next Stage</label>
+                    <select name="to_status" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+                        @foreach($allowedTransitions as $next)
+                            <option value="{{ $next->value }}">{{ $next->label() }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Interview Date &amp; Time (if scheduling)</label>
+                    <input type="datetime-local" name="interview_at" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Interview Link / Room</label>
+                    <input type="text" name="interview_location" placeholder="Meet link or conference room" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Workflow Notes</label>
+                    <textarea name="notes" rows="3" placeholder="Provide feedback or next-step instructions..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"></textarea>
+                </div>
+                <label class="flex items-center gap-2 text-xs text-slate-600">
+                    <input type="checkbox" name="visible_to_candidate" value="1" checked class="rounded border-slate-300">
+                    Show update on candidate real-time tracker
+                </label>
+                <button type="submit" class="w-full py-2.5 px-4 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">
+                    Update Workflow Stage
+                </button>
+            </form>
+        @else
+            <div class="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-md p-4">
+                This application has reached a terminal workflow state ({{ $application->status->label() }}).
+            </div>
+        @endif
+    </div>
+</div>
+@endsection

@@ -1,0 +1,8 @@
+{
+  "name": "Meridian HRMS — Laravel & MySQL",
+  "description": "Complete Laravel 11 & MySQL Human Resource Management System with 5-step web installer, RBAC roles and permissions, HR dashboard, jobs management, Firebase OTP-verified public career portal with real-time tracking, and workflow-driven application pipeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
