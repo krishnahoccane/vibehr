@@ -1,6 +1,6 @@
-# Meridian HRMS (Laravel 11 + MySQL)
+# Meridian HRMS (Laravel 12/13 + MySQL)
 
-A complete Human Resource Management & Recruitment application built with **Laravel 11**, **MySQL 8**, and **Blade templates** — requiring zero React or Node.js.
+A complete Human Resource Management & Recruitment application built with **Laravel 12/13**, **MySQL 8**, and **Blade templates** — requiring zero React or Node.js.
 
 ## Features
 1. **5-Step Web Installation Wizard** (`/install`)

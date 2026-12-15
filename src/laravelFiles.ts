@@ -12,15 +12,19 @@ const rawModules = import.meta.glob(
     '/laravel-hrms/**/*.json',
     '/laravel-hrms/**/*.md',
     '/laravel-hrms/.env.example',
+    '/laravel-hrms/.htaccess',
+    '/laravel-hrms/public/.htaccess',
+    '/laravel-hrms/artisan',
   ],
   { query: '?raw', import: 'default', eager: true }
 ) as Record<string, string>;
 
 function detectLanguage(path: string): string {
   if (path.endsWith('.blade.php')) return 'Blade';
-  if (path.endsWith('.php')) return 'PHP';
+  if (path.endsWith('.php') || path === 'artisan') return 'PHP';
   if (path.endsWith('.json')) return 'JSON';
   if (path.endsWith('.md')) return 'Markdown';
+  if (path.endsWith('.htaccess')) return 'Apache';
   return 'ENV';
 }
 
@@ -41,16 +45,20 @@ export const LARAVEL_FILES: LaravelSourceFile[] = Object.entries(rawModules)
   .sort((a, b) => a.path.localeCompare(b.path));
 
 /**
- * Generates a self-extracting bash script that recreates the full /laravel-hrms directory
- * on any Linux/macOS/WSL machine with PHP 8.2+ and MySQL.
+ * Generates a self-extracting bash script that recreates the full Laravel HRMS directory
+ * (including artisan, public/index.php, .htaccess, and writable storage folders)
+ * on any Linux/macOS/shared-hosting server with PHP 8.2+ and MySQL.
  */
 export function downloadLaravelProjectBundle(): void {
   const lines: string[] = [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
-    'TARGET_DIR="meridian-hrms-laravel"',
+    'TARGET_DIR="${1:-.}"',
     'mkdir -p "$TARGET_DIR"',
     'cd "$TARGET_DIR"',
+    '',
+    '# Create required Laravel writable directories',
+    'mkdir -p storage/app/public storage/app/private storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache',
     '',
   ];
 
@@ -66,8 +74,10 @@ export function downloadLaravelProjectBundle(): void {
     lines.push('');
   }
 
+  lines.push('chmod +x artisan');
+  lines.push('chmod -R 775 storage bootstrap/cache');
   lines.push('echo "Meridian HRMS Laravel files extracted into $(pwd)."');
-  lines.push('echo "Next steps: composer install && cp .env.example .env && php artisan key:generate && php artisan serve"');
+  lines.push('echo "Next steps: composer install --no-dev --optimize-autoloader && cp -n .env.example .env && php artisan key:generate && php artisan storage:link"');
 
   const blob = new Blob([lines.join('\n')], { type: 'text/x-shellscript;charset=utf-8' });
   const url = URL.createObjectURL(blob);
