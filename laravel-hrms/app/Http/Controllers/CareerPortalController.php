@@ -42,7 +42,77 @@ class CareerPortalController extends Controller
     }
 
     /**
-     * Submits a candidate application after verifying the Firebase Phone Auth OTP ID token.
+     * Normalizes country ISD code + local number (or raw E.164 phone) into strict E.164 format.
+     */
+    private function normalizePhoneNumber(?string $mobileNumber, ?string $countryCode = null, ?string $localNumber = null): string
+    {
+        $raw = trim((string) $mobileNumber);
+        $code = preg_replace('/[^\d+]/', '', trim((string) $countryCode)) ?? '';
+        $local = preg_replace('/\D+/', '', trim((string) $localNumber)) ?? '';
+
+        if ($code !== '' && $local !== '') {
+            if (! str_starts_with($code, '+')) {
+                $code = '+' . ltrim($code, '+');
+            }
+
+            return $code . $local;
+        }
+
+        if ($raw === '') {
+            return '';
+        }
+
+        $digits = preg_replace('/\D+/', '', $raw) ?? '';
+
+        return $digits !== '' ? '+' . $digits : '';
+    }
+
+    /**
+     * Checks whether a mobile number has already been verified in this session or a prior application.
+     */
+    private function isMobileAlreadyVerified(Request $request, string $mobileNumber): bool
+    {
+        if ($mobileNumber === '') {
+            return false;
+        }
+
+        $sessionVerified = (array) $request->session()->get('verified_mobiles', []);
+        if (in_array($mobileNumber, $sessionVerified, true)) {
+            return true;
+        }
+
+        return JobApplication::where('mobile_number', $mobileNumber)
+            ->where('mobile_verified', true)
+            ->exists();
+    }
+
+    /**
+     * AJAX endpoint to check whether a phone number is already verified so the UI can hide "Send OTP" and show "Verified".
+     */
+    public function checkMobile(Request $request): JsonResponse
+    {
+        $mobile = $this->normalizePhoneNumber(
+            $request->input('mobile_number'),
+            $request->input('country_code'),
+            $request->input('local_mobile_number')
+        );
+
+        if ($mobile === '' || ! preg_match('/^\+\d{7,16}$/', $mobile)) {
+            return response()->json([
+                'verified' => false,
+                'mobile_number' => $mobile,
+            ]);
+        }
+
+        return response()->json([
+            'verified' => $this->isMobileAlreadyVerified($request, $mobile),
+            'mobile_number' => $mobile,
+        ]);
+    }
+
+    /**
+     * Submits a candidate application after verifying the Firebase Phone Auth OTP ID token
+     * (or accepting a phone number that has already been verified).
      */
     public function apply(Request $request, JobPosting $job): RedirectResponse
     {
@@ -50,34 +120,63 @@ class CareerPortalController extends Controller
 
         $otpRequired = Setting::getValue('firebase_otp_enabled', '1') === '1';
 
+        $normalizedMobile = $this->normalizePhoneNumber(
+            $request->input('mobile_number'),
+            $request->input('country_code'),
+            $request->input('local_mobile_number')
+        );
+
+        $request->merge(['mobile_number' => $normalizedMobile]);
+
+        $alreadyVerified = $this->isMobileAlreadyVerified($request, $normalizedMobile);
+
         $data = $request->validate([
             'full_name' => ['required', 'string', 'max:140'],
             'email' => ['required', 'email', 'max:160'],
-            'mobile_number' => ['required', 'string', 'max:24'],
-            'firebase_id_token' => [$otpRequired ? 'required' : 'nullable', 'string'],
-            'experience_years' => ['required', 'integer', 'min:0', 'max:50'],
-            'current_company' => ['nullable', 'string', 'max:140'],
-            'expected_salary' => ['nullable', 'string', 'max:80'],
-            'portfolio_url' => ['nullable', 'url', 'max:255'],
+            'country_code' => ['required', 'string', 'regex:/^\+\d{1,4}$/'],
+            'local_mobile_number' => ['required', 'string', 'regex:/^[\d\s\-()]{6,15}$/'],
+            'mobile_number' => ['required', 'string', 'regex:/^\+\d{7,16}$/'],
+            'firebase_id_token' => [($otpRequired && ! $alreadyVerified) ? 'required' : 'nullable', 'string'],
+            'portfolio_url' => ['required', 'url', 'max:255'],
+            'resume' => ['required', 'file', 'mimes:pdf,doc,docx', 'max:5120'],
             'cover_letter' => ['nullable', 'string', 'max:2500'],
-            'resume' => ['nullable', 'file', 'mimes:pdf,doc,docx', 'max:5120'],
+        ], [
+            'country_code.required' => 'Please select a country ISD code.',
+            'local_mobile_number.required' => 'Please enter your mobile number.',
+            'local_mobile_number.regex' => 'Please enter a valid mobile number (6 to 15 digits).',
+            'firebase_id_token.required' => 'Please verify your mobile number via OTP before submitting.',
+            'resume.required' => 'Please upload your Resume / CV (PDF, DOC, or DOCX).',
+            'portfolio_url.required' => 'Please enter your Portfolio or LinkedIn URL.',
         ]);
 
         $firebaseUid = null;
         $verifiedMobile = $data['mobile_number'];
 
         if ($otpRequired) {
-            try {
-                $verified = $this->firebaseOtp->verifyIdToken(
-                    (string) $data['firebase_id_token'],
-                    $data['mobile_number']
-                );
-                $firebaseUid = $verified['uid'];
-                $verifiedMobile = $verified['phone_number'];
-            } catch (Throwable $e) {
-                return back()->withInput()->withErrors([
-                    'mobile_number' => $e->getMessage(),
-                ]);
+            if ($alreadyVerified && empty($data['firebase_id_token'])) {
+                $firebaseUid = JobApplication::where('mobile_number', $verifiedMobile)
+                    ->where('mobile_verified', true)
+                    ->whereNotNull('firebase_uid')
+                    ->value('firebase_uid');
+            } else {
+                try {
+                    $verified = $this->firebaseOtp->verifyIdToken(
+                        (string) $data['firebase_id_token'],
+                        $data['mobile_number']
+                    );
+                    $firebaseUid = $verified['uid'];
+                    $verifiedMobile = $verified['phone_number'];
+                } catch (Throwable $e) {
+                    return back()->withInput()->withErrors([
+                        'mobile_number' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            $sessionVerified = (array) $request->session()->get('verified_mobiles', []);
+            if (! in_array($verifiedMobile, $sessionVerified, true)) {
+                $sessionVerified[] = $verifiedMobile;
+                $request->session()->put('verified_mobiles', $sessionVerified);
             }
         }
 
@@ -87,24 +186,22 @@ class CareerPortalController extends Controller
             ]);
         }
 
-        $resumePath = $request->hasFile('resume')
-            ? $request->file('resume')->store('resumes', 'public')
-            : null;
+        $resumePath = $request->file('resume')->store('resumes', 'public');
 
-        $application = DB::transaction(function () use ($job, $data, $verifiedMobile, $otpRequired, $firebaseUid, $resumePath) {
+        $application = DB::transaction(function () use ($job, $data, $verifiedMobile, $otpRequired, $alreadyVerified, $firebaseUid, $resumePath) {
             $app = JobApplication::create([
                 'tracking_code' => JobApplication::generateTrackingCode(),
                 'job_posting_id' => $job->id,
                 'full_name' => $data['full_name'],
                 'email' => $data['email'],
                 'mobile_number' => $verifiedMobile,
-                'mobile_verified' => $otpRequired,
+                'mobile_verified' => $otpRequired || $alreadyVerified,
                 'firebase_uid' => $firebaseUid,
-                'mobile_verified_at' => $otpRequired ? now() : null,
-                'experience_years' => $data['experience_years'],
-                'current_company' => $data['current_company'] ?? null,
-                'expected_salary' => $data['expected_salary'] ?? null,
-                'portfolio_url' => $data['portfolio_url'] ?? null,
+                'mobile_verified_at' => ($otpRequired || $alreadyVerified) ? now() : null,
+                'experience_years' => 0,
+                'current_company' => null,
+                'expected_salary' => null,
+                'portfolio_url' => $data['portfolio_url'],
                 'resume_path' => $resumePath,
                 'cover_letter' => $data['cover_letter'] ?? null,
                 'status' => ApplicationStatus::APPLIED->value,
@@ -114,7 +211,9 @@ class CareerPortalController extends Controller
                 'job_application_id' => $app->id,
                 'from_status' => null,
                 'to_status' => ApplicationStatus::APPLIED->value,
-                'notes' => 'Application submitted and mobile number verified via OTP.',
+                'notes' => ($otpRequired || $alreadyVerified)
+                    ? 'Application submitted with verified mobile number.'
+                    : 'Application submitted via public careers portal.',
                 'visible_to_candidate' => true,
             ]);
 

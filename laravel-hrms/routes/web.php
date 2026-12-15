@@ -42,6 +42,7 @@ Route::get('/brand/logo', [SettingsController::class, 'logo'])->name('brand.logo
 Route::middleware('installed')->group(function () {
     Route::get('/', [CareerPortalController::class, 'index'])->name('careers.index');
     Route::get('/careers', [CareerPortalController::class, 'index']);
+    Route::post('/careers/check-mobile', [CareerPortalController::class, 'checkMobile'])->name('careers.check_mobile');
     Route::get('/careers/{job:slug}', [CareerPortalController::class, 'show'])->name('careers.show');
     Route::post('/careers/{job:slug}/apply', [CareerPortalController::class, 'apply'])->name('careers.apply');
     Route::get('/careers/track/lookup', [CareerPortalController::class, 'trackForm'])->name('careers.track.form');

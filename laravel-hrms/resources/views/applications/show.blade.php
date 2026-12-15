@@ -32,12 +32,24 @@
                     </dd>
                 </div>
                 <div>
-                    <dt class="text-xs text-slate-500">Experience</dt>
-                    <dd class="text-slate-900 mt-0.5">{{ $application->experience_years }} years {{ $application->current_company ? "· {$application->current_company}" : '' }}</dd>
+                    <dt class="text-xs text-slate-500">Portfolio / LinkedIn</dt>
+                    <dd class="text-slate-900 mt-0.5 truncate">
+                        @if($application->portfolio_url)
+                            <a href="{{ $application->portfolio_url }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline">{{ $application->portfolio_url }}</a>
+                        @else
+                            <span class="text-slate-400">Not provided</span>
+                        @endif
+                    </dd>
                 </div>
                 <div>
-                    <dt class="text-xs text-slate-500">Expected Compensation</dt>
-                    <dd class="text-slate-900 mt-0.5">{{ $application->expected_salary ?: 'Not specified' }}</dd>
+                    <dt class="text-xs text-slate-500">Resume / CV</dt>
+                    <dd class="text-slate-900 mt-0.5">
+                        @if($application->resume_path)
+                            <span class="font-mono text-xs text-slate-700">{{ basename($application->resume_path) }}</span>
+                        @else
+                            <span class="text-slate-400">Not uploaded</span>
+                        @endif
+                    </dd>
                 </div>
             </dl>
 

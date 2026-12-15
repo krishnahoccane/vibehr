@@ -58,14 +58,63 @@ interface UiState {
   sourceSearch: string;
   toast: { type: 'success' | 'error' | 'info'; message: string } | null;
   // OTP transient state for candidate application form
+  otpCountryCode: string;
   otpMobile: string;
   otpSentCode: string | null;
   otpVerified: boolean;
   otpMessage: string;
+  verifiedMobiles: string[];
   // SMTP test verification gates
   settingsSmtpTested: boolean;
   installSmtpTested: boolean;
 }
+
+const COUNTRY_ISD_CODES: Array<{ code: string; iso: string; name: string }> = [
+  { code: '+91', iso: 'IN', name: 'India' },
+  { code: '+1', iso: 'US', name: 'United States' },
+  { code: '+44', iso: 'GB', name: 'United Kingdom' },
+  { code: '+971', iso: 'AE', name: 'United Arab Emirates' },
+  { code: '+1', iso: 'CA', name: 'Canada' },
+  { code: '+61', iso: 'AU', name: 'Australia' },
+  { code: '+65', iso: 'SG', name: 'Singapore' },
+  { code: '+49', iso: 'DE', name: 'Germany' },
+  { code: '+33', iso: 'FR', name: 'France' },
+  { code: '+966', iso: 'SA', name: 'Saudi Arabia' },
+  { code: '+974', iso: 'QA', name: 'Qatar' },
+  { code: '+965', iso: 'KW', name: 'Kuwait' },
+  { code: '+968', iso: 'OM', name: 'Oman' },
+  { code: '+973', iso: 'BH', name: 'Bahrain' },
+  { code: '+60', iso: 'MY', name: 'Malaysia' },
+  { code: '+63', iso: 'PH', name: 'Philippines' },
+  { code: '+62', iso: 'ID', name: 'Indonesia' },
+  { code: '+66', iso: 'TH', name: 'Thailand' },
+  { code: '+84', iso: 'VN', name: 'Vietnam' },
+  { code: '+81', iso: 'JP', name: 'Japan' },
+  { code: '+82', iso: 'KR', name: 'South Korea' },
+  { code: '+86', iso: 'CN', name: 'China' },
+  { code: '+852', iso: 'HK', name: 'Hong Kong' },
+  { code: '+31', iso: 'NL', name: 'Netherlands' },
+  { code: '+353', iso: 'IE', name: 'Ireland' },
+  { code: '+41', iso: 'CH', name: 'Switzerland' },
+  { code: '+46', iso: 'SE', name: 'Sweden' },
+  { code: '+34', iso: 'ES', name: 'Spain' },
+  { code: '+39', iso: 'IT', name: 'Italy' },
+  { code: '+48', iso: 'PL', name: 'Poland' },
+  { code: '+351', iso: 'PT', name: 'Portugal' },
+  { code: '+64', iso: 'NZ', name: 'New Zealand' },
+  { code: '+55', iso: 'BR', name: 'Brazil' },
+  { code: '+52', iso: 'MX', name: 'Mexico' },
+  { code: '+27', iso: 'ZA', name: 'South Africa' },
+  { code: '+234', iso: 'NG', name: 'Nigeria' },
+  { code: '+254', iso: 'KE', name: 'Kenya' },
+  { code: '+20', iso: 'EG', name: 'Egypt' },
+  { code: '+90', iso: 'TR', name: 'Turkey' },
+  { code: '+972', iso: 'IL', name: 'Israel' },
+  { code: '+92', iso: 'PK', name: 'Pakistan' },
+  { code: '+880', iso: 'BD', name: 'Bangladesh' },
+  { code: '+94', iso: 'LK', name: 'Sri Lanka' },
+  { code: '+977', iso: 'NP', name: 'Nepal' },
+];
 
 let appData: AppData = loadAppData();
 
@@ -87,13 +136,84 @@ const ui: UiState = {
   selectedSourcePath: LARAVEL_FILES[0]?.path ?? 'routes/web.php',
   sourceSearch: '',
   toast: null,
+  otpCountryCode: '+91',
   otpMobile: '',
   otpSentCode: null,
   otpVerified: false,
   otpMessage: '',
+  verifiedMobiles: [],
   settingsSmtpTested: false,
   installSmtpTested: false,
 };
+
+function buildPreviewFullPhone(countryCode: string, localInput: string): string {
+  const code = countryCode.replace(/[^\d+]/g, '');
+  const digits = localInput.replace(/\D+/g, '');
+  if (!code || !digits) return '';
+  return `${code.startsWith('+') ? code : `+${code}`}${digits}`;
+}
+
+function isPreviewMobileVerified(fullPhone: string): boolean {
+  if (!/^\+\d{7,16}$/.test(fullPhone)) return false;
+  if (ui.verifiedMobiles.includes(fullPhone)) return true;
+  return appData.applications.some((a) => a.mobileNumber === fullPhone && a.mobileVerified);
+}
+
+function syncApplyMobileVerificationDom(): void {
+  const countrySelect = document.getElementById('apply-country-code') as HTMLSelectElement | null;
+  const localInput = document.getElementById('apply-mobile-input') as HTMLInputElement | null;
+  const hiddenMobile = document.getElementById('apply-full-mobile') as HTMLInputElement | null;
+  const sendBtn = document.getElementById('preview-send-otp-btn') as HTMLButtonElement | null;
+  const verifiedBadge = document.getElementById('preview-mobile-verified-badge');
+  const otpRow = document.getElementById('preview-otp-verify-row');
+  const statusEl = document.getElementById('preview-otp-status');
+  const msgEl = document.getElementById('preview-otp-message');
+  const submitBtn = document.getElementById('preview-apply-submit-btn') as HTMLButtonElement | null;
+
+  if (!countrySelect || !localInput) return;
+
+  const otpRequired = appData.settings.firebase.otpEnabled;
+  ui.otpCountryCode = countrySelect.value;
+  ui.otpMobile = localInput.value;
+  const fullPhone = buildPreviewFullPhone(ui.otpCountryCode, ui.otpMobile);
+  if (hiddenMobile) hiddenMobile.value = fullPhone;
+
+  const alreadyVerified = isPreviewMobileVerified(fullPhone);
+  ui.otpVerified = alreadyVerified;
+
+  if (alreadyVerified) {
+    ui.otpSentCode = null;
+    sendBtn?.classList.add('hidden');
+    verifiedBadge?.classList.remove('hidden');
+    otpRow?.classList.add('hidden');
+    if (statusEl) {
+      statusEl.textContent = 'Verified';
+      statusEl.className = 'text-xs font-medium text-emerald-700';
+    }
+    if (msgEl) {
+      msgEl.textContent = 'This mobile number is already verified. You can submit your application directly.';
+    }
+    if (submitBtn) submitBtn.disabled = false;
+  } else {
+    verifiedBadge?.classList.add('hidden');
+    if (otpRequired) {
+      sendBtn?.classList.remove('hidden');
+    }
+    if (!ui.otpSentCode) {
+      otpRow?.classList.add('hidden');
+    }
+    if (statusEl) {
+      statusEl.textContent = otpRequired ? 'Verification Required' : 'OTP Optional';
+      statusEl.className = otpRequired
+        ? 'text-xs font-medium text-amber-700'
+        : 'text-xs font-medium text-slate-500';
+    }
+    if (msgEl && !ui.otpSentCode) {
+      msgEl.textContent = '';
+    }
+    if (submitBtn) submitBtn.disabled = otpRequired;
+  }
+}
 
 let toastTimer: number | null = null;
 
@@ -857,13 +977,15 @@ function renderApplicationDetailView(): string {
                   <span class="font-sans text-xs ${app.mobileVerified ? 'text-emerald-700' : 'text-amber-700'}">(${app.mobileVerified ? 'Verified' : 'Unverified'})</span>
                 </dd>
               </div>
-              <div>
-                <dt class="text-xs text-slate-500">Experience &amp; Company</dt>
-                <dd class="text-slate-900 mt-0.5">${app.experienceYears} years${app.currentCompany ? ` · ${esc(app.currentCompany)}` : ''}</dd>
-              </div>
-              <div>
-                <dt class="text-xs text-slate-500">Expected Compensation</dt>
-                <dd class="text-slate-900 mt-0.5 font-mono">${esc(app.expectedSalary || 'Not specified')}</dd>
+              <div class="col-span-2">
+                <dt class="text-xs text-slate-500">Portfolio / LinkedIn URL</dt>
+                <dd class="text-slate-900 mt-0.5 truncate">
+                  ${
+                    app.portfolioUrl
+                      ? `<a href="${esc(app.portfolioUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline">${esc(app.portfolioUrl)}</a>`
+                      : '<span class="text-slate-400">Not provided</span>'
+                  }
+                </dd>
               </div>
               ${
                 app.interviewAt
@@ -1990,6 +2112,8 @@ function renderCareersApplyView(): string {
     return renderCareersView();
   }
   const otpRequired = appData.settings.firebase.otpEnabled;
+  const fullPhone = buildPreviewFullPhone(ui.otpCountryCode, ui.otpMobile);
+  const isVerified = isPreviewMobileVerified(fullPhone);
 
   return `
     <div class="space-y-6">
@@ -2023,79 +2147,78 @@ function renderCareersApplyView(): string {
           <p class="text-sm text-slate-500 mt-1 mb-6">
             ${
               otpRequired
-                ? `Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
-                : 'Mobile OTP is currently disabled in System Settings.'
+                ? `All fields marked with <span class="text-red-600">*</span> are required. Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
+                : 'All fields marked with <span class="text-red-600">*</span> are required. Mobile OTP is currently disabled in System Settings.'
             }
           </p>
 
           <form id="candidate-apply-form" data-job-id="${job.id}" class="space-y-5">
+            <input type="hidden" name="mobileNumber" id="apply-full-mobile" value="${esc(fullPhone)}" />
+
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Full Name <span class="text-red-600">*</span></label>
                 <input type="text" name="fullName" required placeholder="Jordan Taylor" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
               </div>
               <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Email Address</label>
+                <label class="block text-xs font-medium text-slate-700 mb-1">Email Address <span class="text-red-600">*</span></label>
                 <input type="email" name="email" required placeholder="jordan@example.com" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
               </div>
             </div>
 
             <div class="border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
               <div class="flex items-center justify-between gap-2">
-                <label class="block text-xs font-semibold text-slate-800">Mobile Number (E.164 format)</label>
-                <span class="text-xs font-medium ${ui.otpVerified ? 'text-emerald-700' : otpRequired ? 'text-amber-700' : 'text-slate-500'}">
-                  ${ui.otpVerified ? 'Firebase OTP Verified' : otpRequired ? 'OTP Verification Required' : 'OTP Optional'}
+                <label class="block text-xs font-semibold text-slate-800">Mobile Number <span class="text-red-600">*</span></label>
+                <span id="preview-otp-status" class="text-xs font-medium ${isVerified ? 'text-emerald-700' : otpRequired ? 'text-amber-700' : 'text-slate-500'}">
+                  ${isVerified ? 'Verified' : otpRequired ? 'Verification Required' : 'OTP Optional'}
                 </span>
               </div>
-              <div class="flex gap-2">
-                <input type="tel" name="mobileNumber" id="apply-mobile-input" value="${esc(ui.otpMobile)}" required placeholder="+14155552671" ${ui.otpVerified ? 'readonly' : ''} class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
+              <div class="flex flex-col sm:flex-row gap-2">
+                <select id="apply-country-code" name="countryCode" required aria-label="Country ISD Code" class="sm:w-44 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono text-slate-800">
+                  ${COUNTRY_ISD_CODES.map(
+                    (c, idx) =>
+                      `<option value="${esc(c.code)}" ${ui.otpCountryCode === c.code && (c.iso !== 'CA' || idx === 0) ? 'selected' : ''}>${esc(c.iso)} (${esc(c.code)}) — ${esc(c.name)}</option>`
+                  ).join('')}
+                </select>
+                <input type="tel" name="localMobileNumber" id="apply-mobile-input" value="${esc(ui.otpMobile)}" required inputmode="numeric" placeholder="9876543210" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
                 ${
-                  otpRequired && !ui.otpVerified
-                    ? `<button type="button" data-action="send-otp" class="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Send OTP</button>`
+                  otpRequired
+                    ? `<button type="button" id="preview-send-otp-btn" data-action="send-otp" class="${isVerified ? 'hidden ' : ''}px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Send OTP</button>`
                     : ''
                 }
+                <span id="preview-mobile-verified-badge" class="${isVerified ? '' : 'hidden '}inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-md whitespace-nowrap">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.25-3.25a1 1 0 011.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.414 0z" clip-rule="evenodd" />
+                  </svg>
+                  Verified
+                </span>
               </div>
 
-              ${
-                otpRequired && ui.otpSentCode && !ui.otpVerified
-                  ? `
-                    <div class="flex gap-2 pt-1">
-                      <input type="text" id="apply-otp-code" maxlength="6" placeholder="Enter 6-digit OTP" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
-                      <button type="button" data-action="verify-otp" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">Verify OTP</button>
-                    </div>
-                  `
-                  : ''
-              }
+              <div id="preview-otp-verify-row" class="${otpRequired && ui.otpSentCode && !isVerified ? '' : 'hidden '}flex gap-2 pt-1">
+                <input type="text" id="apply-otp-code" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit OTP" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
+                <button type="button" data-action="verify-otp" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">Verify OTP</button>
+              </div>
 
-              ${ui.otpMessage ? `<p class="text-xs text-slate-600">${esc(ui.otpMessage)}</p>` : ''}
+              <p id="preview-otp-message" class="text-xs text-slate-600">${esc(ui.otpMessage)}</p>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Experience (Years)</label>
-                <input type="number" name="experienceYears" min="0" max="50" value="4" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
+                <label class="block text-xs font-medium text-slate-700 mb-1">Resume / CV (PDF, DOC, DOCX) <span class="text-red-600">*</span></label>
+                <input type="file" name="resume" accept=".pdf,.doc,.docx" required class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700" />
               </div>
               <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Current Company</label>
-                <input type="text" name="currentCompany" placeholder="Acme Corp" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Expected Salary</label>
-                <input type="text" name="expectedSalary" placeholder="$125,000" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+                <label class="block text-xs font-medium text-slate-700 mb-1">Portfolio / LinkedIn URL <span class="text-red-600">*</span></label>
+                <input type="url" name="portfolioUrl" required placeholder="https://linkedin.com/in/..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
               </div>
             </div>
 
             <div>
-              <label class="block text-xs font-medium text-slate-700 mb-1">Portfolio / LinkedIn URL</label>
-              <input type="url" name="portfolioUrl" placeholder="https://github.com/..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+              <label class="block text-xs font-medium text-slate-700 mb-1">Cover Note <span class="text-slate-400 font-normal">(Optional)</span></label>
+              <textarea name="coverLetter" rows="3" placeholder="Add a short note if you would like to share extra context..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"></textarea>
             </div>
 
-            <div>
-              <label class="block text-xs font-medium text-slate-700 mb-1">Cover Note</label>
-              <textarea name="coverLetter" rows="3" placeholder="Briefly describe your relevant experience..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"></textarea>
-            </div>
-
-            <button type="submit" ${otpRequired && !ui.otpVerified ? 'disabled' : ''} class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
+            <button type="submit" id="preview-apply-submit-btn" ${otpRequired && !isVerified ? 'disabled' : ''} class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
               Submit Application &amp; Generate Tracking ID
             </button>
           </form>
@@ -2592,28 +2715,50 @@ document.addEventListener('click', (event) => {
       ui.installerStep = 4;
       showToast('Redis skipped. Configured database driver for Laravel sessions & cache.', 'info');
     } else if (action === 'send-otp') {
+      const countrySelect = document.getElementById('apply-country-code') as HTMLSelectElement | null;
       const mobileInput = document.getElementById('apply-mobile-input') as HTMLInputElement | null;
-      const mobile = mobileInput?.value.trim() ?? '';
-      if (!/^\+\d{8,15}$/.test(mobile)) {
-        ui.otpMessage = 'Enter a valid international E.164 phone number (e.g. +14155552671).';
-        render();
+      const otpRow = document.getElementById('preview-otp-verify-row');
+      const msgEl = document.getElementById('preview-otp-message');
+      const fullPhone = buildPreviewFullPhone(countrySelect?.value ?? '+91', mobileInput?.value ?? '');
+
+      if (!/^\+\d{7,16}$/.test(fullPhone)) {
+        ui.otpMessage = 'Select a country ISD code and enter a valid mobile number (6 to 15 digits).';
+        if (msgEl) msgEl.textContent = ui.otpMessage;
         return;
       }
+
+      if (isPreviewMobileVerified(fullPhone)) {
+        syncApplyMobileVerificationDom();
+        return;
+      }
+
       const generatedCode = String(Math.floor(100000 + Math.random() * 900000));
-      ui.otpMobile = mobile;
+      ui.otpCountryCode = countrySelect?.value ?? '+91';
+      ui.otpMobile = mobileInput?.value.trim() ?? '';
       ui.otpSentCode = generatedCode;
-      ui.otpMessage = `Firebase OTP dispatched to ${mobile}. Preview verification code: ${generatedCode}`;
-      render();
+      ui.otpMessage = `Firebase OTP dispatched to ${fullPhone}. Preview verification code: ${generatedCode}`;
+      otpRow?.classList.remove('hidden');
+      if (msgEl) msgEl.textContent = ui.otpMessage;
     } else if (action === 'verify-otp') {
+      const countrySelect = document.getElementById('apply-country-code') as HTMLSelectElement | null;
+      const mobileInput = document.getElementById('apply-mobile-input') as HTMLInputElement | null;
       const codeInput = document.getElementById('apply-otp-code') as HTMLInputElement | null;
+      const msgEl = document.getElementById('preview-otp-message');
       const entered = codeInput?.value.trim() ?? '';
-      if (entered && entered === ui.otpSentCode) {
+      const fullPhone = buildPreviewFullPhone(countrySelect?.value ?? '+91', mobileInput?.value ?? '');
+
+      if (entered && entered === ui.otpSentCode && /^\+\d{7,16}$/.test(fullPhone)) {
+        if (!ui.verifiedMobiles.includes(fullPhone)) {
+          ui.verifiedMobiles.push(fullPhone);
+        }
+        ui.otpSentCode = null;
         ui.otpVerified = true;
         ui.otpMessage = 'Mobile number verified via Firebase OTP. You may now submit your application.';
-        render();
+        syncApplyMobileVerificationDom();
+        if (msgEl) msgEl.textContent = ui.otpMessage;
       } else {
         ui.otpMessage = 'Invalid 6-digit OTP code. Please check the code and retry.';
-        render();
+        if (msgEl) msgEl.textContent = ui.otpMessage;
       }
     } else if (action === 'copy-source') {
       const file = LARAVEL_FILES.find((f) => f.path === ui.selectedSourcePath);
@@ -2707,6 +2852,9 @@ document.addEventListener('change', (event) => {
   } else if (target.id === 'app-status-filter') {
     ui.appStatusFilter = (target as HTMLSelectElement).value;
     render();
+  } else if (target.id === 'apply-country-code') {
+    ui.otpSentCode = null;
+    syncApplyMobileVerificationDom();
   } else if (target.hasAttribute('data-settings-smtp-field')) {
     if (ui.settingsSmtpTested) {
       ui.settingsSmtpTested = false;
@@ -2756,6 +2904,9 @@ document.addEventListener('input', (event) => {
     const restored = document.getElementById('source-search-input') as HTMLInputElement | null;
     restored?.focus();
     restored?.setSelectionRange(ui.sourceSearch.length, ui.sourceSearch.length);
+  } else if (target.id === 'apply-mobile-input') {
+    ui.otpSentCode = null;
+    syncApplyMobileVerificationDom();
   } else if (target.hasAttribute('data-settings-smtp-field') && ui.settingsSmtpTested) {
     ui.settingsSmtpTested = false;
     const saveBtn = document.getElementById('preview-settings-smtp-save') as HTMLButtonElement | null;
@@ -2900,12 +3051,21 @@ document.addEventListener('submit', (event) => {
   if (form.id === 'candidate-apply-form') {
     const jobId = Number(form.dataset.jobId);
     const otpRequired = appData.settings.firebase.otpEnabled;
-    if (otpRequired && !ui.otpVerified) {
+    const countryCode = String(fd.get('countryCode') ?? '+91').trim();
+    const localMobile = String(fd.get('localMobileNumber') ?? '').trim();
+    const mobileNumber = buildPreviewFullPhone(countryCode, localMobile);
+
+    if (!/^\+\d{7,16}$/.test(mobileNumber)) {
+      showToast('Please select a country ISD code and enter a valid mobile number.', 'error');
+      return;
+    }
+
+    const mobileIsVerified = isPreviewMobileVerified(mobileNumber);
+    if (otpRequired && !mobileIsVerified) {
       showToast('Please verify your mobile number with OTP first.', 'error');
       return;
     }
 
-    const mobileNumber = String(fd.get('mobileNumber') ?? '').trim();
     if (appData.applications.some((a) => a.jobId === jobId && a.mobileNumber === mobileNumber)) {
       showToast('This mobile number has already applied for this position.', 'error');
       return;
@@ -2921,10 +3081,10 @@ document.addEventListener('submit', (event) => {
       fullName: String(fd.get('fullName') ?? '').trim(),
       email: String(fd.get('email') ?? '').trim(),
       mobileNumber,
-      mobileVerified: otpRequired,
-      experienceYears: Number(fd.get('experienceYears') ?? 0),
-      currentCompany: String(fd.get('currentCompany') ?? '').trim(),
-      expectedSalary: String(fd.get('expectedSalary') ?? '').trim(),
+      mobileVerified: otpRequired || mobileIsVerified,
+      experienceYears: 0,
+      currentCompany: '',
+      expectedSalary: '',
       portfolioUrl: String(fd.get('portfolioUrl') ?? '').trim(),
       coverLetter: String(fd.get('coverLetter') ?? '').trim(),
       status: 'applied',
@@ -2933,8 +3093,8 @@ document.addEventListener('submit', (event) => {
         {
           fromStatus: null,
           toStatus: 'applied',
-          notes: otpRequired
-            ? 'Application submitted and mobile number verified via Firebase OTP.'
+          notes: otpRequired || mobileIsVerified
+            ? 'Application submitted with verified mobile number.'
             : 'Application submitted via public careers portal.',
           visibleToCandidate: true,
           actor: 'Candidate Portal',
@@ -2942,6 +3102,10 @@ document.addEventListener('submit', (event) => {
         },
       ],
     };
+
+    if ((otpRequired || mobileIsVerified) && !ui.verifiedMobiles.includes(mobileNumber)) {
+      ui.verifiedMobiles.push(mobileNumber);
+    }
 
     appData.applications.unshift(newApp);
     saveAppData(appData);
