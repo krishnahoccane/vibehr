@@ -15,23 +15,14 @@ A complete Human Resource Management & Recruitment application built with **Lara
 5. **Public Careers Portal & Real-Time Status Tracking**: Candidates apply online, verify mobile numbers via **Firebase Phone Auth OTP** (configured in Admin Settings), and track live application workflow updates by Tracking ID.
 6. **Applications Workflow Module**: Full state-machine progression (`Applied` -> `Screening` -> `Interview Scheduled` -> `Technical Assessment` -> `Offer Extended` -> `Hired`, plus `Rejected`/`Withdrawn`) with timestamped audit logs and candidate emails.
 
-## Deployment Instructions
-```bash
-# 1. Install PHP dependencies
-composer install --no-dev --optimize-autoloader
+## Zero-CLI Deployment (Git Pull -> Open `/install`)
 
-# 2. Copy environment file & generate application key
-cp .env.example .env
-php artisan key:generate
+No SSH commands (`composer install`, `cp .env.example .env`, or `php artisan key:generate`) are required:
 
-# 3. Ensure storage & cache permissions
-chmod -R 775 storage bootstrap/cache
-
-# 4. Link public storage for candidate resumes
-php artisan storage:link
-
-# 5. Serve locally (or configure Nginx / Apache pointing to /public)
-php artisan serve
-```
-
-Then visit `http://127.0.0.1:8000` — you will be redirected automatically to `/install` to complete the 5-step setup wizard.
+1. Push this directory to your Git repository and pull it into your domain's web root (for example, `public_html` on Hostinger or cPanel).
+2. Open **`https://your-domain.com/install`** in your browser.
+3. On first visit, Meridian HRMS automatically:
+   - Creates writable `storage/` and `bootstrap/cache/` directories
+   - Copies `.env.example` to `.env`, generates a 256-bit `APP_KEY`, and sets `APP_URL` to your connected domain
+   - Installs Laravel & Predis dependencies directly from the browser (one click, no SSH required)
+4. Complete the 5-step guided setup wizard in your browser (Prerequisites -> MySQL -> Optional Redis -> SMTP -> Super Admin).

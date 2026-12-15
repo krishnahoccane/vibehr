@@ -12,6 +12,7 @@ const rawModules = import.meta.glob(
     '/laravel-hrms/**/*.json',
     '/laravel-hrms/**/*.md',
     '/laravel-hrms/.env.example',
+    '/laravel-hrms/.gitignore',
     '/laravel-hrms/.htaccess',
     '/laravel-hrms/public/.htaccess',
     '/laravel-hrms/artisan',
@@ -25,6 +26,7 @@ function detectLanguage(path: string): string {
   if (path.endsWith('.json')) return 'JSON';
   if (path.endsWith('.md')) return 'Markdown';
   if (path.endsWith('.htaccess')) return 'Apache';
+  if (path.endsWith('.gitignore')) return 'Git';
   return 'ENV';
 }
 
@@ -46,8 +48,8 @@ export const LARAVEL_FILES: LaravelSourceFile[] = Object.entries(rawModules)
 
 /**
  * Generates a self-extracting bash script that recreates the full Laravel HRMS directory
- * (including artisan, public/index.php, .htaccess, and writable storage folders)
- * on any Linux/macOS/shared-hosting server with PHP 8.2+ and MySQL.
+ * (including zero-CLI auto-env, web-bootstrapper, artisan, public/index.php, and .htaccess)
+ * ready to push to Git and open directly at https://your-domain.com/install.
  */
 export function downloadLaravelProjectBundle(): void {
   const lines: string[] = [
@@ -76,8 +78,8 @@ export function downloadLaravelProjectBundle(): void {
 
   lines.push('chmod +x artisan');
   lines.push('chmod -R 775 storage bootstrap/cache');
-  lines.push('echo "Meridian HRMS Laravel files extracted into $(pwd)."');
-  lines.push('echo "Next steps: composer install --no-dev --optimize-autoloader && cp -n .env.example .env && php artisan key:generate && php artisan storage:link"');
+  lines.push('echo "Meridian HRMS extracted into $(pwd)."');
+  lines.push('echo "No CLI commands needed — open https://your-domain.com/install in your browser to complete setup."');
 
   const blob = new Blob([lines.join('\n')], { type: 'text/x-shellscript;charset=utf-8' });
   const url = URL.createObjectURL(blob);

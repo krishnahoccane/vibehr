@@ -1093,10 +1093,10 @@ function renderInstallerView(): string {
   if (step === 1) {
     const checks = [
       { label: 'PHP Version >= 8.2.0', detail: '8.3.12' },
-      { label: 'PDO & pdo_mysql Extension', detail: 'Loaded' },
-      { label: 'OpenSSL, Mbstring, BCMath, XML, Fileinfo', detail: 'Loaded' },
-      { label: 'Writable storage/ & bootstrap/cache/', detail: '0775 Writable' },
-      { label: 'Writable .env configuration file', detail: 'Ready' },
+      { label: 'PDO & pdo_mysql + OpenSSL, Mbstring, BCMath, XML, Fileinfo', detail: 'Loaded' },
+      { label: 'Auto-created .env, APP_KEY & connected APP_URL (Zero-CLI)', detail: 'Auto-Generated' },
+      { label: 'Laravel Framework Dependencies (In-Browser Bootstrap)', detail: 'Installed' },
+      { label: 'Writable storage/ & bootstrap/cache/ directories', detail: '0775 Writable' },
     ];
     body = `
       <h2 class="font-display text-lg font-semibold text-slate-900">Step 1: Checking Server Pre-requisites</h2>

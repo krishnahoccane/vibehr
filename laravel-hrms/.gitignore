@@ -1,0 +1,14 @@
+/.env
+/.phpunit.result.cache
+/bootstrap/cache/*.php
+/public/hot
+/public/storage
+/storage/installed
+/storage/composer-home/
+/storage/framework/cache/data/*
+/storage/framework/sessions/*
+/storage/framework/views/*.php
+/storage/logs/*.log
+/vendor/
+.DS_Store
+Thumbs.db
