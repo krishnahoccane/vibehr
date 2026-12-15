@@ -175,8 +175,151 @@ export interface ApplicationRecord {
   history: StatusHistoryEntry[];
 }
 
+export type ThemeKey =
+  | 'slate-cobalt'
+  | 'obsidian-indigo'
+  | 'emerald-civic'
+  | 'graphite-amber'
+  | 'nordic-teal';
+
+export type LoginStyleKey =
+  | 'centered-card'
+  | 'split-brand'
+  | 'editorial-sidebar'
+  | 'elevated-banner';
+
+export type MenuStyleKey =
+  | 'sidebar-light'
+  | 'sidebar-dark'
+  | 'sidebar-compact'
+  | 'top-horizontal';
+
+export interface ThemePreset {
+  key: ThemeKey;
+  name: string;
+  description: string;
+  accentHex: string;
+  accentBg: string;
+  accentText: string;
+  accentSoft: string;
+  canvasBg: string;
+  panelDark: string;
+}
+
+export const UI_THEMES: Record<ThemeKey, ThemePreset> = {
+  'slate-cobalt': {
+    key: 'slate-cobalt',
+    name: 'Slate & Cobalt',
+    description: 'Crisp neutral workspace with enterprise cobalt primary actions.',
+    accentHex: '#1d4ed8',
+    accentBg: 'bg-blue-700 hover:bg-blue-800',
+    accentText: 'text-blue-700',
+    accentSoft: 'bg-blue-50 text-blue-900 border-blue-700',
+    canvasBg: 'bg-slate-50',
+    panelDark: 'bg-slate-900',
+  },
+  'obsidian-indigo': {
+    key: 'obsidian-indigo',
+    name: 'Obsidian Indigo',
+    description: 'Deep executive indigo contrast with clean high-legibility panels.',
+    accentHex: '#4338ca',
+    accentBg: 'bg-indigo-700 hover:bg-indigo-800',
+    accentText: 'text-indigo-700',
+    accentSoft: 'bg-indigo-50 text-indigo-900 border-indigo-700',
+    canvasBg: 'bg-slate-50',
+    panelDark: 'bg-indigo-950',
+  },
+  'emerald-civic': {
+    key: 'emerald-civic',
+    name: 'Forest Emerald',
+    description: 'Calm institutional green paired with balanced neutral surfaces.',
+    accentHex: '#047857',
+    accentBg: 'bg-emerald-700 hover:bg-emerald-800',
+    accentText: 'text-emerald-700',
+    accentSoft: 'bg-emerald-50 text-emerald-900 border-emerald-700',
+    canvasBg: 'bg-stone-50',
+    panelDark: 'bg-emerald-950',
+  },
+  'graphite-amber': {
+    key: 'graphite-amber',
+    name: 'Graphite & Amber',
+    description: 'Warm architectural charcoal accents with understated amber highlights.',
+    accentHex: '#b45309',
+    accentBg: 'bg-amber-700 hover:bg-amber-800',
+    accentText: 'text-amber-700',
+    accentSoft: 'bg-amber-50 text-amber-900 border-amber-700',
+    canvasBg: 'bg-zinc-50',
+    panelDark: 'bg-zinc-900',
+  },
+  'nordic-teal': {
+    key: 'nordic-teal',
+    name: 'Nordic Teal',
+    description: 'Refined coastal teal primary controls over crisp neutral surfaces.',
+    accentHex: '#0f766e',
+    accentBg: 'bg-teal-700 hover:bg-teal-800',
+    accentText: 'text-teal-700',
+    accentSoft: 'bg-teal-50 text-teal-900 border-teal-700',
+    canvasBg: 'bg-slate-50',
+    panelDark: 'bg-teal-950',
+  },
+};
+
+export const LOGIN_STYLES: Record<LoginStyleKey, { key: LoginStyleKey; name: string; description: string }> = {
+  'centered-card': {
+    key: 'centered-card',
+    name: 'Centered Minimal Card',
+    description: 'Focused single-column login panel centered on a clean neutral canvas.',
+  },
+  'split-brand': {
+    key: 'split-brand',
+    name: 'Split Brand Showcase',
+    description: '50/50 split with themed company panel on the left and sign-in form on the right.',
+  },
+  'editorial-sidebar': {
+    key: 'editorial-sidebar',
+    name: 'Left Form & Visual Stage',
+    description: 'Full-height anchored white form column paired with a themed backdrop.',
+  },
+  'elevated-banner': {
+    key: 'elevated-banner',
+    name: 'Top Header Banner',
+    description: 'Full-width themed brand banner framing an elevated login card below.',
+  },
+};
+
+export const MENU_STYLES: Record<MenuStyleKey, { key: MenuStyleKey; name: string; description: string }> = {
+  'sidebar-light': {
+    key: 'sidebar-light',
+    name: 'Light Expanded Sidebar',
+    description: 'Classic 256px white left sidebar with subtle hairline borders.',
+  },
+  'sidebar-dark': {
+    key: 'sidebar-dark',
+    name: 'Dark Contrast Sidebar',
+    description: 'Deep themed left sidebar paired with a bright workspace canvas.',
+  },
+  'sidebar-compact': {
+    key: 'sidebar-compact',
+    name: 'Compact Rail Navigation',
+    description: 'Slim left navigation rail maximizing width for dense HR tables.',
+  },
+  'top-horizontal': {
+    key: 'top-horizontal',
+    name: 'Horizontal Top Bar',
+    description: 'Single-row top navigation bar with full-width spacious content layout.',
+  },
+};
+
 export interface SystemSettings {
   companyName: string;
+  companyTagline: string;
+  companyEmail: string;
+  companyPhone: string;
+  companyWebsite: string;
+  companyAddress: string;
+  uiTheme: ThemeKey;
+  loginStyle: LoginStyleKey;
+  menuStyle: MenuStyleKey;
   installed: boolean;
   installStep: number;
   db: {
@@ -224,19 +367,27 @@ export interface AppData {
   activeRoleSlug: string;
 }
 
-const STORAGE_KEY = 'meridian_hrms_laravel_state_v1';
+const STORAGE_KEY = 'company_hrms_laravel_state_v3';
 
 export function createInitialData(): AppData {
   return {
     activeRoleSlug: 'super-admin',
     settings: {
-      companyName: 'Meridian Technologies',
+      companyName: 'Your Company',
+      companyTagline: 'Modern People Operations & Talent Acquisition',
+      companyEmail: 'hr@company.com',
+      companyPhone: '+1 (512) 555-0190',
+      companyWebsite: 'https://company.com',
+      companyAddress: '400 Congress Ave, Austin, TX',
+      uiTheme: 'slate-cobalt',
+      loginStyle: 'split-brand',
+      menuStyle: 'sidebar-light',
       installed: true,
       installStep: 1,
       db: {
         host: '127.0.0.1',
         port: 3306,
-        database: 'meridian_hrms',
+        database: 'company_hrms',
         username: 'hrms_admin',
         connected: true,
       },
@@ -249,24 +400,24 @@ export function createInitialData(): AppData {
       smtp: {
         host: 'smtp.mailgun.org',
         port: 587,
-        username: 'postmaster@meridian.example.com',
+        username: 'postmaster@company.com',
         encryption: 'tls',
-        fromAddress: 'hr@meridian.example.com',
-        fromName: 'Meridian HR',
+        fromAddress: 'hr@company.com',
+        fromName: 'Company HR',
         verified: true,
       },
       firebase: {
         otpEnabled: true,
         apiKey: 'AIzaSyDemoConfigureYourOwnFirebaseKey',
-        authDomain: 'meridian-hrms.firebaseapp.com',
-        projectId: 'meridian-hrms',
-        storageBucket: 'meridian-hrms.appspot.com',
+        authDomain: 'company-hrms.firebaseapp.com',
+        projectId: 'company-hrms',
+        storageBucket: 'company-hrms.appspot.com',
         messagingSenderId: '892410394812',
         appId: '1:892410394812:web:48c9d01a2f',
       },
       superAdmin: {
         name: 'Elena Vance',
-        email: 'elena.vance@meridian.example.com',
+        email: 'admin@company.com',
       },
     },
     roles: [

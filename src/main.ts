@@ -2,7 +2,10 @@ import './index.css';
 import { LARAVEL_FILES, downloadLaravelProjectBundle } from './laravelFiles.ts';
 import {
   ALL_PERMISSIONS,
+  LOGIN_STYLES,
+  MENU_STYLES,
   PIPELINE_STAGES,
+  UI_THEMES,
   WORKFLOW_STATUSES,
   createInitialData,
   getActiveRole,
@@ -13,7 +16,11 @@ import {
   type ApplicationRecord,
   type ApplicationStatusKey,
   type JobRecord,
+  type LoginStyleKey,
+  type MenuStyleKey,
   type RoleRecord,
+  type ThemeKey,
+  type ThemePreset,
 } from './state.ts';
 
 type WorkspaceView =
@@ -26,6 +33,7 @@ type WorkspaceView =
   | 'role_form'
   | 'settings'
   | 'installer'
+  | 'login_preview'
   | 'careers'
   | 'careers_apply'
   | 'careers_track'
@@ -33,7 +41,8 @@ type WorkspaceView =
 
 interface UiState {
   view: WorkspaceView;
-  installerStep: 1 | 2 | 3 | 4 | 5;
+  settingsTab: 'appearance' | 'firebase' | 'smtp' | 'redis';
+  installerStep: 1 | 2 | 3 | 4 | 5 | 6;
   editingJobId: number | null;
   editingRoleId: number | null;
   selectedApplicationId: number | null;
@@ -58,6 +67,7 @@ let appData: AppData = loadAppData();
 
 const ui: UiState = {
   view: 'dashboard',
+  settingsTab: 'appearance',
   installerStep: 1,
   editingJobId: null,
   editingRoleId: null,
@@ -150,119 +160,227 @@ function workModeLabel(mode: JobRecord['workMode']): string {
   return map[mode];
 }
 
+function getActiveTheme(): ThemePreset {
+  return UI_THEMES[appData.settings.uiTheme] ?? UI_THEMES['slate-cobalt'];
+}
+
+function isSuperAdmin(): boolean {
+  return appData.activeRoleSlug === 'super-admin';
+}
+
+function getCompanyName(): string {
+  return appData.settings.companyName.trim() || 'Company HRMS';
+}
+
 function getBreadcrumb(): string {
+  const brand = getCompanyName();
+  const settingsTabLabel: Record<UiState['settingsTab'], string> = {
+    appearance: 'Appearance',
+    firebase: 'Firebase OTP',
+    smtp: 'SMTP Mail',
+    redis: 'Redis',
+  };
   const map: Record<WorkspaceView, string> = {
-    dashboard: 'HR Workspace / Dashboard',
-    jobs: 'HR Workspace / Jobs',
-    job_form: ui.editingJobId ? 'HR Workspace / Jobs / Edit Opening' : 'HR Workspace / Jobs / Create Opening',
-    applications: 'HR Workspace / Applications',
-    application_detail: 'HR Workspace / Applications / Candidate Workflow',
-    roles: 'HR Workspace / Roles & Permissions',
-    role_form: ui.editingRoleId ? 'HR Workspace / Roles / Edit Role' : 'HR Workspace / Roles / Create Role',
-    settings: 'HR Workspace / System Settings',
-    installer: `Setup Wizard / Step ${ui.installerStep} of 5`,
-    careers: 'Public Portal / Open Positions',
-    careers_apply: 'Public Portal / Candidate Application',
-    careers_track: 'Public Portal / Real-Time Status Tracker',
-    laravel_code: `Laravel 11 & MySQL Source / ${ui.selectedSourcePath}`,
+    dashboard: `${brand} / Dashboard`,
+    jobs: `${brand} / Jobs`,
+    job_form: ui.editingJobId ? `${brand} / Jobs / Edit Opening` : `${brand} / Jobs / Create Opening`,
+    applications: `${brand} / Applications`,
+    application_detail: `${brand} / Applications / Candidate Workflow`,
+    roles: `${brand} / Roles & Permissions`,
+    role_form: ui.editingRoleId ? `${brand} / Roles / Edit Role` : `${brand} / Roles / Create Role`,
+    settings: `${brand} / Settings / ${settingsTabLabel[ui.settingsTab]}`,
+    installer: `Setup Wizard / Step ${ui.installerStep} of 6`,
+    login_preview: `${brand} / Login Page Preview (${LOGIN_STYLES[appData.settings.loginStyle].name})`,
+    careers: `${brand} / Careers`,
+    careers_apply: `${brand} / Careers / Candidate Application`,
+    careers_track: `${brand} / Careers / Status Tracker`,
+    laravel_code: `Laravel 12/13 & MySQL Source / ${ui.selectedSourcePath}`,
   };
   return map[ui.view];
 }
 
 function renderHeaderActions(): string {
+  const theme = getActiveTheme();
   if (ui.view === 'dashboard' || ui.view === 'jobs') {
     if (!hasPermission(appData, 'jobs.create')) return '';
-    return `<button type="button" data-action="new-job" class="px-4 py-2 bg-blue-700 text-white text-xs font-medium rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0">Create Job</button>`;
+    return `<button type="button" data-action="new-job" class="px-4 py-2 ${theme.accentBg} text-white text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0">Create Job</button>`;
   }
   if (ui.view === 'roles') {
     if (!hasPermission(appData, 'roles.create')) return '';
-    return `<button type="button" data-action="new-role" class="px-4 py-2 bg-blue-700 text-white text-xs font-medium rounded-md hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0">Create Role</button>`;
+    return `<button type="button" data-action="new-role" class="px-4 py-2 ${theme.accentBg} text-white text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0">Create Role</button>`;
   }
   if (ui.view === 'careers' || ui.view === 'careers_apply') {
     return `<button type="button" data-nav="careers_track" class="px-4 py-2 border border-slate-300 bg-white text-slate-800 text-xs font-medium rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0">Track Application</button>`;
   }
+  if (ui.view === 'installer') {
+    return `<button type="button" data-nav="login_preview" class="px-4 py-2 border border-slate-300 bg-white text-slate-800 text-xs font-medium rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0">Preview Login Page</button>`;
+  }
   if (ui.view === 'laravel_code') {
-    return `<button type="button" data-action="download-laravel" class="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0">Download Laravel Bundle (.sh)</button>`;
+    return `<button type="button" data-action="download-laravel" class="px-4 py-2 ${theme.accentBg} text-white text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0">Download Laravel Bundle (.sh)</button>`;
   }
   return '';
 }
 
-function renderSidebar(): string {
+function renderNavigationShell(): string {
   const activeRole = getActiveRole(appData);
-  const navBtn = (view: WorkspaceView, label: string, perm?: string): string => {
+  const theme = getActiveTheme();
+  const menuStyle = appData.settings.menuStyle;
+  const isHorizontal = menuStyle === 'top-horizontal';
+  const isDark = menuStyle === 'sidebar-dark';
+  const isCompact = menuStyle === 'sidebar-compact';
+  const brandTitle = getCompanyName();
+  const initials = brandTitle
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] ?? '')
+    .join('')
+    .toUpperCase();
+
+  const isNavActive = (view: WorkspaceView): boolean =>
+    ui.view === view ||
+    (view === 'jobs' && ui.view === 'job_form') ||
+    (view === 'applications' && ui.view === 'application_detail') ||
+    (view === 'roles' && ui.view === 'role_form') ||
+    (view === 'careers' && ui.view === 'careers_apply');
+
+  if (isHorizontal) {
+    const topLink = (view: WorkspaceView, label: string, perm?: string): string => {
+      if (perm && !hasPermission(appData, perm)) return '';
+      const active = isNavActive(view) && !(view === 'settings' && ui.settingsTab === 'appearance');
+      return `<button type="button" data-nav="${view}" class="text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+        active ? 'text-white underline underline-offset-8' : 'text-white/75 hover:text-white'
+      }">${esc(label)}</button>`;
+    };
+
+    return `
+      <header class="${theme.panelDark} text-white border-b border-white/10 shrink-0">
+        <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
+          <button type="button" data-nav="dashboard" class="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0">
+            ${esc(brandTitle)}
+          </button>
+          <nav class="flex items-center gap-5 overflow-x-auto py-1">
+            ${topLink('dashboard', 'Dashboard', 'dashboard.view')}
+            ${topLink('jobs', 'Jobs', 'jobs.view')}
+            ${topLink('applications', 'Applications', 'applications.view')}
+            ${topLink('roles', 'Roles', 'roles.view')}
+            ${topLink('settings', 'Settings', 'settings.view')}
+            ${
+              isSuperAdmin()
+                ? `<button type="button" data-open-settings-tab="appearance" class="text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    ui.view === 'settings' && ui.settingsTab === 'appearance'
+                      ? 'text-white underline underline-offset-8'
+                      : 'text-white/75 hover:text-white'
+                  }">Appearance</button>`
+                : ''
+            }
+            ${topLink('careers', 'Careers')}
+            ${topLink('login_preview', 'Login Style')}
+            ${topLink('installer', '6-Step Setup')}
+            ${topLink('laravel_code', 'Laravel Code')}
+          </nav>
+          <select id="active-role-switcher" aria-label="Active RBAC role" class="px-2.5 py-1.5 bg-white/10 border border-white/20 rounded-md text-xs text-white shrink-0">
+            ${appData.roles
+              .map(
+                (r) =>
+                  `<option value="${esc(r.slug)}" class="text-slate-900" ${r.slug === appData.activeRoleSlug ? 'selected' : ''}>${esc(r.name)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+      </header>
+    `;
+  }
+
+  const navBtn = (view: WorkspaceView, label: string, compactLabel: string, perm?: string): string => {
     const allowed = !perm || hasPermission(appData, perm);
-    const active =
-      ui.view === view ||
-      (view === 'jobs' && ui.view === 'job_form') ||
-      (view === 'applications' && ui.view === 'application_detail') ||
-      (view === 'roles' && ui.view === 'role_form') ||
-      (view === 'careers' && ui.view === 'careers_apply');
+    const active = isNavActive(view);
 
     if (!allowed) {
-      return `<div class="px-3 py-2 text-sm text-slate-400 cursor-not-allowed flex items-center justify-between" title="Restricted for role: ${esc(activeRole.name)}">
-        <span>${esc(label)}</span>
-        <span class="text-[11px]">Locked</span>
+      return `<div class="px-3 py-2 text-xs ${isDark ? 'text-white/30' : 'text-slate-400'} cursor-not-allowed flex items-center ${isCompact ? 'justify-center' : 'justify-between'}" title="Restricted for role: ${esc(activeRole.name)}">
+        <span>${esc(isCompact ? compactLabel : label)}</span>
+        ${isCompact ? '' : '<span class="text-[11px]">Locked</span>'}
       </div>`;
     }
 
-    return `<button type="button" data-nav="${view}" class="w-full text-left px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
-      active
-        ? 'bg-slate-900 text-white'
-        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-    }">${esc(label)}</button>`;
+    const activeCls = isDark ? 'bg-white/15 text-white' : `${theme.accentBg} text-white`;
+    const idleCls = isDark
+      ? 'text-white/75 hover:bg-white/10 hover:text-white'
+      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900';
+
+    return `<button type="button" data-nav="${view}" title="${esc(label)}" class="w-full ${isCompact ? 'text-center px-1.5 py-2 text-[11px]' : 'text-left px-3 py-2 text-sm'} rounded-md font-medium transition-colors whitespace-nowrap truncate ${
+      active ? activeCls : idleCls
+    }">${esc(isCompact ? compactLabel : label)}</button>`;
   };
 
   return `
-    <aside class="w-64 bg-white border-r border-slate-200 flex flex-col shrink-0 min-h-screen">
-      <div class="h-16 px-6 flex items-center border-b border-slate-200">
-        <button type="button" data-nav="dashboard" class="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-          Meridian HRMS
+    <aside class="${isCompact ? 'w-24' : 'w-64'} ${isDark ? `${theme.panelDark} text-white border-r border-white/10` : 'bg-white text-slate-900 border-r border-slate-200'} flex flex-col shrink-0 min-h-screen">
+      <div class="h-16 ${isCompact ? 'px-2 justify-center' : 'px-6'} flex items-center border-b ${isDark ? 'border-white/10' : 'border-slate-200'}">
+        <button type="button" data-nav="dashboard" class="font-display ${isCompact ? 'text-base' : 'text-lg'} font-bold tracking-tight whitespace-nowrap truncate">
+          ${esc(isCompact ? initials : brandTitle)}
         </button>
       </div>
 
-      <div class="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+      <div class="flex-1 ${isCompact ? 'px-2' : 'px-3'} py-5 space-y-5 overflow-y-auto">
         <div>
-          <div class="px-3 mb-2 text-xs font-medium text-slate-400">HR Administration</div>
+          ${isCompact ? '' : `<div class="px-3 mb-2 text-xs font-medium ${isDark ? 'text-white/45' : 'text-slate-400'}">HR Administration</div>`}
           <nav class="space-y-1">
-            ${navBtn('dashboard', 'Dashboard', 'dashboard.view')}
-            ${navBtn('jobs', 'Jobs', 'jobs.view')}
-            ${navBtn('applications', 'Applications', 'applications.view')}
-            ${navBtn('roles', 'Roles & Permissions', 'roles.view')}
-            ${navBtn('settings', 'Settings & Firebase OTP', 'settings.view')}
+            ${navBtn('dashboard', 'Dashboard', 'Home', 'dashboard.view')}
+            ${navBtn('jobs', 'Jobs', 'Jobs', 'jobs.view')}
+            ${navBtn('applications', 'Applications', 'Apps', 'applications.view')}
+            ${navBtn('roles', 'Roles & Permissions', 'RBAC', 'roles.view')}
+            ${navBtn('settings', 'Settings', 'Config', 'settings.view')}
+            ${
+              isSuperAdmin() && !isCompact
+                ? `<button type="button" data-open-settings-tab="appearance" class="w-full text-left pl-7 pr-3 py-1.5 text-xs rounded-md font-medium transition-colors whitespace-nowrap truncate ${
+                    ui.view === 'settings' && ui.settingsTab === 'appearance'
+                      ? isDark
+                        ? 'bg-white/15 text-white'
+                        : `${theme.accentSoft} border`
+                      : isDark
+                        ? 'text-white/65 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                  }">Appearance</button>`
+                : ''
+            }
           </nav>
         </div>
 
         <div>
-          <div class="px-3 mb-2 text-xs font-medium text-slate-400">Candidate Front End</div>
+          ${isCompact ? '' : `<div class="px-3 mb-2 text-xs font-medium ${isDark ? 'text-white/45' : 'text-slate-400'}">Candidate &amp; Auth</div>`}
           <nav class="space-y-1">
-            ${navBtn('careers', 'Public Careers Portal')}
-            ${navBtn('careers_track', 'Real-Time Status Tracker')}
+            ${navBtn('careers', 'Public Careers Portal', 'Careers')}
+            ${navBtn('careers_track', 'Real-Time Tracker', 'Track')}
+            ${navBtn('login_preview', 'Login Page Preview', 'Login')}
           </nav>
         </div>
 
         <div>
-          <div class="px-3 mb-2 text-xs font-medium text-slate-400">Deployment &amp; Codebase</div>
+          ${isCompact ? '' : `<div class="px-3 mb-2 text-xs font-medium ${isDark ? 'text-white/45' : 'text-slate-400'}">Setup &amp; Codebase</div>`}
           <nav class="space-y-1">
-            ${navBtn('installer', '5-Step Setup Wizard')}
-            ${navBtn('laravel_code', `Laravel + MySQL Code (${LARAVEL_FILES.length})`)}
+            ${navBtn('installer', '6-Step Setup Wizard', 'Install')}
+            ${navBtn('laravel_code', `Laravel + MySQL (${LARAVEL_FILES.length})`, 'Code')}
           </nav>
         </div>
       </div>
 
-      <div class="p-4 border-t border-slate-200 bg-slate-50/60 space-y-2.5">
-        <div class="text-xs text-slate-500">Preview as RBAC Role</div>
-        <select id="active-role-switcher" aria-label="Active RBAC role" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-md text-xs font-medium text-slate-800">
+      <div class="${isCompact ? 'p-2' : 'p-4'} border-t ${isDark ? 'border-white/10 bg-black/15' : 'border-slate-200 bg-slate-50/60'} space-y-2">
+        ${isCompact ? '' : `<div class="text-xs ${isDark ? 'text-white/60' : 'text-slate-500'}">Preview as RBAC Role</div>`}
+        <select id="active-role-switcher" aria-label="Active RBAC role" class="w-full px-2 py-1.5 ${isDark ? 'bg-white/10 border-white/20 text-white' : 'bg-white border-slate-300 text-slate-800'} border rounded-md text-xs font-medium">
           ${appData.roles
             .map(
               (r) =>
-                `<option value="${esc(r.slug)}" ${r.slug === appData.activeRoleSlug ? 'selected' : ''}>${esc(r.name)} (${r.permissions.length} perms)</option>`
+                `<option value="${esc(r.slug)}" class="text-slate-900" ${r.slug === appData.activeRoleSlug ? 'selected' : ''}>${esc(isCompact ? r.name.split(' ')[0] : `${r.name} (${r.permissions.length})`)}</option>`
             )
             .join('')}
         </select>
-        <div class="text-xs text-slate-600 pt-1">
-          <div class="font-medium text-slate-900 truncate">${esc(appData.settings.superAdmin.name)}</div>
-          <div class="text-slate-500 truncate">${esc(appData.settings.superAdmin.email)}</div>
-        </div>
+        ${
+          isCompact
+            ? ''
+            : `<div class="text-xs ${isDark ? 'text-white/75' : 'text-slate-600'} pt-1">
+                <div class="font-medium ${isDark ? 'text-white' : 'text-slate-900'} truncate">${esc(appData.settings.superAdmin.name)}</div>
+                <div class="opacity-75 truncate">${esc(appData.settings.superAdmin.email)}</div>
+              </div>`
+        }
       </div>
     </aside>
   `;
@@ -973,18 +1091,196 @@ function renderRoleFormView(): string {
 }
 
 function renderSettingsView(): string {
-  const { firebase, smtp, redis, companyName } = appData.settings;
+  const {
+    firebase,
+    smtp,
+    redis,
+    companyName,
+    companyTagline,
+    companyEmail,
+    companyPhone,
+    companyWebsite,
+    companyAddress,
+    uiTheme,
+    loginStyle,
+    menuStyle,
+  } = appData.settings;
+  const superAdmin = isSuperAdmin();
   const canManage = hasPermission(appData, 'settings.manage');
+  const theme = getActiveTheme();
 
-  return `
-    <div class="max-w-4xl space-y-6">
-      <div>
-        <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">System Settings</h1>
-        <p class="text-sm text-slate-500 mt-1">Configure Firebase Phone Auth OTP for applicant verification, SMTP mail, and optional Redis caching.</p>
-      </div>
+  if (ui.settingsTab === 'appearance' && !superAdmin) {
+    ui.settingsTab = 'firebase';
+  }
 
-      ${!canManage ? `<div class="px-4 py-3 border border-amber-200 bg-amber-50 text-amber-800 text-xs rounded-md">Read-only mode: current RBAC role (${esc(getActiveRole(appData).name)}) cannot modify system settings.</div>` : ''}
+  const tabBtn = (tab: UiState['settingsTab'], label: string): string => {
+    const active = ui.settingsTab === tab;
+    return `<button type="button" data-open-settings-tab="${tab}" class="px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap ${
+      active ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800'
+    }">${esc(label)}</button>`;
+  };
 
+  let tabContent = '';
+  if (ui.settingsTab === 'appearance' && superAdmin) {
+    tabContent = `
+      <form id="appearance-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-7">
+        <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h2 class="font-display text-base font-semibold text-slate-900">Appearance &amp; Company Branding</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Super Admins can update the company name, color theme, menu layout, and login page style anytime.</p>
+          </div>
+          <button type="button" data-nav="login_preview" class="text-xs font-medium ${theme.accentText} hover:underline whitespace-nowrap shrink-0">Preview Login Page &rarr;</button>
+        </div>
+
+        <div class="space-y-4">
+          <h3 class="font-display text-sm font-semibold text-slate-900">Company Information</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Company Name</label>
+              <input type="text" name="companyName" value="${esc(companyName)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Company Tagline</label>
+              <input type="text" name="companyTagline" value="${esc(companyTagline)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">HR Contact Email</label>
+              <input type="email" name="companyEmail" value="${esc(companyEmail)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
+              <input type="text" name="companyPhone" value="${esc(companyPhone)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Company Website</label>
+              <input type="url" name="companyWebsite" value="${esc(companyWebsite)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Office Address</label>
+              <input type="text" name="companyAddress" value="${esc(companyAddress)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="font-display text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">Color Theme (Instant Live Preview)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${Object.values(UI_THEMES)
+              .map(
+                (t) => `
+              <button type="button" data-pick-theme="${t.key}" class="text-left border rounded-md p-3.5 transition-colors ${
+                  uiTheme === t.key ? `${t.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                <div class="flex items-center gap-2 mb-1.5">
+                  <span class="w-4 h-4 rounded-sm inline-block border border-black/15 shrink-0" style="background-color:${t.accentHex}"></span>
+                  <span class="text-xs font-semibold text-slate-900">${esc(t.name)}</span>
+                </div>
+                <p class="text-[11px] text-slate-600 leading-relaxed">${esc(t.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="font-display text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">Menu / Navigation Style (Instant Live Preview)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            ${Object.values(MENU_STYLES)
+              .map(
+                (m) => `
+              <button type="button" data-pick-menu="${m.key}" class="text-left border rounded-md p-3 transition-colors ${
+                  menuStyle === m.key ? `${theme.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                ${renderMenuWireframe(m.key, theme.accentHex)}
+                <div class="text-xs font-semibold text-slate-900">${esc(m.name)}</div>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${esc(m.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <h3 class="font-display text-sm font-semibold text-slate-900">Login Page Style</h3>
+            <button type="button" data-nav="login_preview" class="text-xs font-medium ${theme.accentText} hover:underline">Open Full Login Preview &rarr;</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            ${Object.values(LOGIN_STYLES)
+              .map(
+                (l) => `
+              <button type="button" data-pick-login="${l.key}" class="text-left border rounded-md p-3 transition-colors ${
+                  loginStyle === l.key ? `${theme.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                ${renderLoginWireframe(l.key, theme.accentHex)}
+                <div class="text-xs font-semibold text-slate-900">${esc(l.name)}</div>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${esc(l.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-4 border-t border-slate-200">
+          <button type="button" data-action="reset-demo" class="text-xs text-slate-500 hover:text-red-700 hover:underline">Reset Preview Data</button>
+          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Save Appearance &amp; Company Profile</button>
+        </div>
+      </form>
+    `;
+  } else if (ui.settingsTab === 'smtp') {
+    tabContent = `
+      <form id="infra-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div class="border-b border-slate-200 pb-4">
+          <h2 class="font-display text-base font-semibold text-slate-900">SMTP Mail Settings</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Values written to Laravel <code>.env</code> via <code>EnvWriterService</code>.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host &amp; Port</label>
+            <div class="flex gap-2">
+              <input type="text" name="smtpHost" value="${esc(smtp.host)}" ${!canManage ? 'readonly' : ''} class="flex-1 px-3 py-2 border border-slate-300 rounded-md text-sm" />
+              <input type="number" name="smtpPort" value="${smtp.port}" ${!canManage ? 'readonly' : ''} class="w-24 px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP From Email</label>
+            <input type="email" name="smtpFrom" value="${esc(smtp.fromAddress)}" ${!canManage ? 'readonly' : ''} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+          </div>
+        </div>
+        <input type="hidden" name="redisEnabled" value="${redis.enabled ? '1' : ''}" />
+        ${
+          canManage
+            ? `<div class="flex justify-end pt-2"><button type="submit" class="px-5 py-2 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800">Update SMTP Settings</button></div>`
+            : ''
+        }
+      </form>
+    `;
+  } else if (ui.settingsTab === 'redis') {
+    tabContent = `
+      <form id="infra-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div class="border-b border-slate-200 pb-4">
+          <h2 class="font-display text-base font-semibold text-slate-900">Optional Redis Cache &amp; Session Driver</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Can be enabled or disabled anytime; reverts cleanly to MySQL database sessions.</p>
+        </div>
+        <input type="hidden" name="smtpHost" value="${esc(smtp.host)}" />
+        <input type="hidden" name="smtpPort" value="${smtp.port}" />
+        <input type="hidden" name="smtpFrom" value="${esc(smtp.fromAddress)}" />
+        <label class="flex items-center gap-2.5 text-sm text-slate-800">
+          <input type="checkbox" name="redisEnabled" ${redis.enabled ? 'checked' : ''} ${!canManage ? 'disabled' : ''} class="rounded border-slate-300" />
+          Enable Redis (${esc(redis.host)}:${redis.port})
+        </label>
+        ${
+          canManage
+            ? `<div class="flex justify-end pt-2"><button type="submit" class="px-5 py-2 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800">Save Redis Settings</button></div>`
+            : ''
+        }
+      </form>
+    `;
+  } else {
+    tabContent = `
       <form id="firebase-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
         <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
@@ -1026,68 +1322,110 @@ function renderSettingsView(): string {
 
         ${
           canManage
-            ? `<div class="flex justify-end pt-2"><button type="submit" class="px-5 py-2 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Save Firebase OTP Settings</button></div>`
+            ? `<div class="flex justify-end pt-2"><button type="submit" class="px-5 py-2 ${theme.accentBg} text-white text-sm font-medium rounded-md">Save Firebase OTP Settings</button></div>`
             : ''
         }
       </form>
+    `;
+  }
 
-      <form id="infra-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
-        <div class="border-b border-slate-200 pb-4">
-          <h2 class="font-display text-base font-semibold text-slate-900">Company, SMTP &amp; Optional Redis</h2>
-          <p class="text-xs text-slate-500 mt-0.5">Values written to Laravel <code>.env</code> via <code>EnvWriterService</code>.</p>
-        </div>
+  return `
+    <div class="max-w-4xl space-y-6">
+      <div>
+        <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">System Settings</h1>
+        <p class="text-sm text-slate-500 mt-1">Manage appearance, company branding, Firebase Mobile OTP, SMTP mail, and optional Redis for ${esc(getCompanyName())}.</p>
+      </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">Company Name</label>
-            <input type="text" name="companyName" value="${esc(companyName)}" ${!canManage ? 'readonly' : ''} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host &amp; Port</label>
-            <div class="flex gap-2">
-              <input type="text" name="smtpHost" value="${esc(smtp.host)}" ${!canManage ? 'readonly' : ''} class="flex-1 px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              <input type="number" name="smtpPort" value="${smtp.port}" ${!canManage ? 'readonly' : ''} class="w-24 px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP From Email</label>
-            <input type="email" name="smtpFrom" value="${esc(smtp.fromAddress)}" ${!canManage ? 'readonly' : ''} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">Redis Cache Driver (Optional)</label>
-            <div class="flex items-center gap-3 pt-2">
-              <label class="flex items-center gap-2 text-xs text-slate-700">
-                <input type="checkbox" name="redisEnabled" ${redis.enabled ? 'checked' : ''} ${!canManage ? 'disabled' : ''} class="rounded border-slate-300" />
-                Enable Redis (${esc(redis.host)}:${redis.port})
-              </label>
-            </div>
-          </div>
-        </div>
+      ${!canManage ? `<div class="px-4 py-3 border border-amber-200 bg-amber-50 text-amber-800 text-xs rounded-md">Read-only mode: current RBAC role (${esc(getActiveRole(appData).name)}) cannot modify system settings. Appearance settings are restricted to Super Admin.</div>` : ''}
 
-        ${
-          canManage
-            ? `<div class="flex items-center justify-between pt-2">
-                <button type="button" data-action="reset-demo" class="text-xs text-slate-500 hover:text-red-700 hover:underline">Reset Preview Data</button>
-                <button type="submit" class="px-5 py-2 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800">Save Infrastructure Settings</button>
-              </div>`
-            : ''
-        }
-      </form>
+      <div class="flex flex-wrap items-center gap-1 border-b border-slate-200">
+        ${superAdmin ? tabBtn('appearance', 'Appearance') : ''}
+        ${tabBtn('firebase', 'Firebase OTP')}
+        ${tabBtn('smtp', 'SMTP Mail')}
+        ${tabBtn('redis', 'Redis')}
+      </div>
+
+      ${tabContent}
     </div>
   `;
 }
 
+function renderMenuWireframe(key: MenuStyleKey, accentHex: string): string {
+  if (key === 'sidebar-dark') {
+    return `<div class="h-12 border border-slate-200 rounded flex overflow-hidden bg-slate-50 mb-2">
+      <div class="w-8 bg-slate-900 p-1.5 space-y-1"><div class="h-1.5 rounded bg-white/80"></div><div class="h-1 rounded bg-white/30"></div><div class="h-1 rounded bg-white/30"></div></div>
+      <div class="flex-1 p-1.5 space-y-1"><div class="h-2 bg-white border border-slate-200 rounded"></div><div class="h-5 bg-white border border-slate-200 rounded"></div></div>
+    </div>`;
+  }
+  if (key === 'sidebar-compact') {
+    return `<div class="h-12 border border-slate-200 rounded flex overflow-hidden bg-slate-50 mb-2">
+      <div class="w-4 bg-white border-r border-slate-200 p-1 space-y-1"><div class="h-1.5 rounded" style="background:${accentHex}"></div><div class="h-1 rounded bg-slate-300"></div><div class="h-1 rounded bg-slate-300"></div></div>
+      <div class="flex-1 p-1.5 space-y-1"><div class="h-2 bg-white border border-slate-200 rounded"></div><div class="h-5 bg-white border border-slate-200 rounded"></div></div>
+    </div>`;
+  }
+  if (key === 'top-horizontal') {
+    return `<div class="h-12 border border-slate-200 rounded flex flex-col overflow-hidden bg-slate-50 mb-2">
+      <div class="h-3.5 bg-slate-900 px-2 flex items-center gap-1.5"><div class="w-4 h-1 rounded bg-white"></div><div class="w-3 h-1 rounded bg-white/40"></div><div class="w-3 h-1 rounded bg-white/40"></div></div>
+      <div class="flex-1 p-1.5"><div class="h-full bg-white border border-slate-200 rounded"></div></div>
+    </div>`;
+  }
+  return `<div class="h-12 border border-slate-200 rounded flex overflow-hidden bg-slate-50 mb-2">
+    <div class="w-8 bg-white border-r border-slate-200 p-1.5 space-y-1"><div class="h-1.5 rounded" style="background:${accentHex}"></div><div class="h-1 rounded bg-slate-200"></div><div class="h-1 rounded bg-slate-200"></div></div>
+    <div class="flex-1 p-1.5 space-y-1"><div class="h-2 bg-white border border-slate-200 rounded"></div><div class="h-5 bg-white border border-slate-200 rounded"></div></div>
+  </div>`;
+}
+
+function renderLoginWireframe(key: LoginStyleKey, accentHex: string): string {
+  if (key === 'split-brand') {
+    return `<div class="h-12 border border-slate-200 rounded grid grid-cols-2 overflow-hidden mb-2">
+      <div class="bg-slate-900 p-2 flex flex-col justify-between"><div class="w-8 h-1 rounded bg-white/80"></div><div class="w-12 h-1 rounded bg-white/35"></div></div>
+      <div class="bg-white p-2 flex flex-col justify-center gap-1"><div class="h-1.5 bg-slate-200 rounded"></div><div class="h-1.5 rounded" style="background:${accentHex}"></div></div>
+    </div>`;
+  }
+  if (key === 'editorial-sidebar') {
+    return `<div class="h-12 border border-slate-200 rounded grid grid-cols-5 overflow-hidden mb-2">
+      <div class="col-span-2 bg-white border-r border-slate-200 p-1.5 flex flex-col justify-center gap-1"><div class="h-1.5 bg-slate-200 rounded"></div><div class="h-1.5 rounded" style="background:${accentHex}"></div></div>
+      <div class="col-span-3 bg-slate-900 p-2 flex items-end"><div class="w-10 h-1 rounded bg-white/60"></div></div>
+    </div>`;
+  }
+  if (key === 'elevated-banner') {
+    return `<div class="h-12 border border-slate-200 rounded flex flex-col overflow-hidden bg-slate-50 mb-2">
+      <div class="h-5 bg-slate-900"></div>
+      <div class="-mt-2.5 mx-auto w-14 h-7 bg-white border border-slate-200 rounded p-1 space-y-1"><div class="h-1 bg-slate-200 rounded"></div><div class="h-1.5 rounded" style="background:${accentHex}"></div></div>
+    </div>`;
+  }
+  return `<div class="h-12 border border-slate-200 rounded bg-slate-100 flex items-center justify-center mb-2">
+    <div class="w-14 h-8 bg-white border border-slate-200 rounded p-1.5 space-y-1"><div class="h-1 bg-slate-200 rounded"></div><div class="h-1.5 rounded" style="background:${accentHex}"></div></div>
+  </div>`;
+}
+
 function renderInstallerView(): string {
   const step = ui.installerStep;
+  const theme = getActiveTheme();
   const steps = [
     { num: 1, label: 'Prerequisites' },
     { num: 2, label: 'MySQL Database' },
     { num: 3, label: 'Redis (Optional)' },
     { num: 4, label: 'SMTP Mail' },
     { num: 5, label: 'Super Admin' },
+    { num: 6, label: 'Theme & Company' },
   ];
 
-  const { db, redis, smtp, superAdmin, companyName } = appData.settings;
+  const {
+    db,
+    redis,
+    smtp,
+    superAdmin,
+    companyName,
+    companyTagline,
+    companyEmail,
+    companyPhone,
+    companyWebsite,
+    companyAddress,
+    uiTheme,
+    loginStyle,
+    menuStyle,
+  } = appData.settings;
 
   let body = '';
   if (step === 1) {
@@ -1114,7 +1452,7 @@ function renderInstallerView(): string {
           .join('')}
       </div>
       <div class="flex justify-end">
-        <button type="button" data-installer-goto="2" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Continue to MySQL Setup</button>
+        <button type="button" data-installer-goto="2" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Continue to MySQL Setup</button>
       </div>
     `;
   } else if (step === 2) {
@@ -1148,7 +1486,7 @@ function renderInstallerView(): string {
         </div>
         <div class="flex items-center justify-between pt-4 border-t border-slate-200">
           <button type="button" data-installer-goto="1" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Test MySQL &amp; Run Migrations</button>
+          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Test MySQL &amp; Run Migrations</button>
         </div>
       </form>
     `;
@@ -1175,7 +1513,7 @@ function renderInstallerView(): string {
           <button type="button" data-installer-goto="2" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
           <div class="flex items-center gap-3">
             <button type="button" data-action="skip-redis" class="px-4 py-2.5 border border-slate-300 text-slate-700 text-sm font-medium rounded-md hover:bg-slate-50">Skip Redis</button>
-            <button type="submit" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Connect Redis</button>
+            <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Connect Redis</button>
           </div>
         </div>
       </form>
@@ -1225,20 +1563,16 @@ function renderInstallerView(): string {
         </div>
         <div class="flex items-center justify-between pt-4 border-t border-slate-200">
           <button type="button" data-installer-goto="3" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Verify SMTP &amp; Continue</button>
+          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Verify SMTP &amp; Continue</button>
         </div>
       </form>
     `;
-  } else {
+  } else if (step === 5) {
     body = `
       <h2 class="font-display text-lg font-semibold text-slate-900">Step 5: Create Super Admin Account</h2>
-      <p class="text-sm text-slate-500 mt-1 mb-5">Creates the primary Super Admin user in MySQL and writes <code>storage/installed</code> to lock the installer.</p>
+      <p class="text-sm text-slate-500 mt-1 mb-5">Creates the primary Super Admin account in MySQL. Company information and themes are configured next in Step 6.</p>
       <form id="installer-step5-form" class="space-y-4">
-        <div>
-          <label class="block text-xs font-medium text-slate-700 mb-1">Company Name</label>
-          <input type="text" name="companyName" value="${esc(companyName)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-        </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">Super Admin Full Name</label>
             <input type="text" name="name" value="${esc(superAdmin.name)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
@@ -1248,9 +1582,9 @@ function renderInstallerView(): string {
             <input type="email" name="email" value="${esc(superAdmin.email)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">Password</label>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Password (min 8 chars)</label>
             <input type="password" name="password" value="Meridian2026!" minlength="8" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
           <div>
@@ -1260,27 +1594,131 @@ function renderInstallerView(): string {
         </div>
         <div class="flex items-center justify-between pt-4 border-t border-slate-200">
           <button type="button" data-installer-goto="4" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
-          <button type="submit" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">Finish Setup &amp; Open Dashboard</button>
+          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Create Super Admin &amp; Continue</button>
+        </div>
+      </form>
+    `;
+  } else {
+    body = `
+      <h2 class="font-display text-lg font-semibold text-slate-900">Step 6: Theme, Login Page Style, Menu Style &amp; Company Information</h2>
+      <p class="text-sm text-slate-500 mt-1 mb-6">Click any theme, menu style, or login style to preview it live. Finishing locks <code>/install</code> and opens your HR Dashboard.</p>
+
+      <form id="installer-step6-form" class="space-y-7">
+        <div class="space-y-4">
+          <h3 class="font-display text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">1. Company Information</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Company Name</label>
+              <input type="text" name="companyName" value="${esc(companyName)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Company Tagline</label>
+              <input type="text" name="companyTagline" value="${esc(companyTagline)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">HR Contact Email</label>
+              <input type="email" name="companyEmail" value="${esc(companyEmail)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Phone Number</label>
+              <input type="text" name="companyPhone" value="${esc(companyPhone)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Website URL</label>
+              <input type="url" name="companyWebsite" value="${esc(companyWebsite)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-700 mb-1">Office Address</label>
+              <input type="text" name="companyAddress" value="${esc(companyAddress)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="font-display text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">2. Choose Color Theme (Live Preview)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${Object.values(UI_THEMES)
+              .map(
+                (t) => `
+              <button type="button" data-pick-theme="${t.key}" class="text-left border rounded-md p-3.5 transition-colors ${
+                  uiTheme === t.key ? `${t.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                <div class="flex items-center gap-2 mb-1.5">
+                  <span class="w-4 h-4 rounded-sm inline-block border border-black/15 shrink-0" style="background-color:${t.accentHex}"></span>
+                  <span class="text-xs font-semibold text-slate-900">${esc(t.name)}</span>
+                </div>
+                <p class="text-[11px] text-slate-600 leading-relaxed">${esc(t.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="font-display text-sm font-semibold text-slate-900 border-b border-slate-200 pb-2">3. Choose Menu / Navigation Style (Live Preview)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            ${Object.values(MENU_STYLES)
+              .map(
+                (m) => `
+              <button type="button" data-pick-menu="${m.key}" class="text-left border rounded-md p-3 transition-colors ${
+                  menuStyle === m.key ? `${theme.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                ${renderMenuWireframe(m.key, theme.accentHex)}
+                <div class="text-xs font-semibold text-slate-900">${esc(m.name)}</div>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${esc(m.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+            <h3 class="font-display text-sm font-semibold text-slate-900">4. Choose Login Page Style</h3>
+            <button type="button" data-nav="login_preview" class="text-xs font-medium ${theme.accentText} hover:underline">Open Full Login Preview &rarr;</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            ${Object.values(LOGIN_STYLES)
+              .map(
+                (l) => `
+              <button type="button" data-pick-login="${l.key}" class="text-left border rounded-md p-3 transition-colors ${
+                  loginStyle === l.key ? `${theme.accentSoft} border-2` : 'border-slate-200 bg-white hover:border-slate-400'
+                }">
+                ${renderLoginWireframe(l.key, theme.accentHex)}
+                <div class="text-xs font-semibold text-slate-900">${esc(l.name)}</div>
+                <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${esc(l.description)}</p>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-4 border-t border-slate-200">
+          <button type="button" data-installer-goto="5" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
+          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Finish Installation &amp; Open Dashboard</button>
         </div>
       </form>
     `;
   }
 
   return `
-    <div class="max-w-3xl space-y-6">
+    <div class="max-w-4xl space-y-6">
       <div>
-        <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">5-Step Laravel Installation Setup</h1>
+        <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">6-Step Laravel Installation Setup</h1>
         <p class="text-sm text-slate-500 mt-1">Interactive walkthrough of <code>/install</code> backed by <code>InstallController.php</code> and Blade templates.</p>
       </div>
 
-      <ol class="grid grid-cols-5 gap-2">
+      <ol class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
         ${steps
           .map(
             (s) => `
           <li>
             <button type="button" data-installer-goto="${s.num}" class="w-full text-left border rounded-md px-3 py-2.5 text-xs transition-colors ${
               s.num === step
-                ? 'border-blue-700 bg-white text-slate-900 font-semibold'
+                ? `${theme.accentSoft} font-semibold`
                 : s.num < step
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                   : 'border-slate-200 bg-slate-100/70 text-slate-500 hover:bg-white'
@@ -1301,13 +1739,156 @@ function renderInstallerView(): string {
   `;
 }
 
+function renderLoginPreviewView(): string {
+  const theme = getActiveTheme();
+  const { loginStyle, companyName, companyTagline, companyEmail, companyAddress } = appData.settings;
+
+  const formHtml = `
+    <form class="space-y-4" onsubmit="event.preventDefault()">
+      <div>
+        <label class="block text-xs font-medium text-slate-700 mb-1">Work Email</label>
+        <input type="email" value="${esc(appData.settings.superAdmin.email)}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-700 mb-1">Password</label>
+        <input type="password" value="••••••••••••" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+      </div>
+      <button type="button" data-nav="dashboard" class="w-full py-2.5 px-4 ${theme.accentBg} text-white text-sm font-medium rounded-md">
+        Sign In to HR Workspace
+      </button>
+      <div class="pt-3 border-t border-slate-200 text-center">
+        <button type="button" data-nav="careers" class="text-xs ${theme.accentText} hover:underline">Return to Public Careers Portal</button>
+      </div>
+    </form>
+  `;
+
+  let previewFrame = '';
+  if (loginStyle === 'split-brand') {
+    previewFrame = `
+      <div class="grid grid-cols-1 lg:grid-cols-2 min-h-[480px] border border-slate-200 rounded-lg overflow-hidden bg-white">
+        <div class="${theme.panelDark} text-white p-10 flex flex-col justify-between">
+          <div>
+            <div class="font-display text-xl font-bold">${esc(companyName)}</div>
+            <p class="text-white/75 text-xs mt-1.5 max-w-sm">${esc(companyTagline)}</p>
+          </div>
+          <div class="space-y-2 max-w-sm">
+            <h2 class="font-display text-2xl font-bold leading-snug">Unified HR Operations &amp; Candidate Workflow</h2>
+            <p class="text-xs text-white/70">Role-based access, active job pipelines, and OTP-verified candidate tracking.</p>
+          </div>
+          <div class="text-xs text-white/60">${esc(companyAddress || companyEmail)}</div>
+        </div>
+        <div class="p-10 flex items-center justify-center bg-white">
+          <div class="w-full max-w-sm">
+            <h3 class="font-display text-xl font-bold text-slate-900">Staff Sign In</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-6">Enter your work credentials to continue.</p>
+            ${formHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (loginStyle === 'editorial-sidebar') {
+    previewFrame = `
+      <div class="grid grid-cols-1 lg:grid-cols-12 min-h-[480px] border border-slate-200 rounded-lg overflow-hidden bg-white">
+        <div class="lg:col-span-5 bg-white border-r border-slate-200 p-8 flex flex-col justify-between">
+          <div class="font-display text-base font-bold text-slate-900">${esc(companyName)}</div>
+          <div class="py-6">
+            <h3 class="font-display text-xl font-bold text-slate-900">Welcome back</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-5">Sign in to manage hiring workflows and team roles.</p>
+            ${formHtml}
+          </div>
+          <div class="text-xs text-slate-400">${esc(companyEmail)}</div>
+        </div>
+        <div class="lg:col-span-7 ${theme.panelDark} text-white p-12 flex items-end">
+          <div class="max-w-md">
+            <div class="text-xs text-white/70 mb-2">Human Resource Management Suite</div>
+            <h2 class="font-display text-2xl font-bold leading-snug">${esc(companyTagline)}</h2>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (loginStyle === 'elevated-banner') {
+    previewFrame = `
+      <div class="min-h-[480px] border border-slate-200 rounded-lg overflow-hidden ${theme.canvasBg} flex flex-col">
+        <div class="${theme.panelDark} text-white pt-10 pb-24 px-6 text-center">
+          <div class="font-display text-2xl font-bold">${esc(companyName)}</div>
+          <p class="text-xs text-white/75 mt-1">${esc(companyTagline)}</p>
+        </div>
+        <div class="-mt-16 px-6 pb-10 flex justify-center">
+          <div class="w-full max-w-md bg-white border border-slate-200 rounded-lg p-7 shadow-xs">
+            <h3 class="font-display text-lg font-bold text-slate-900">Sign in to HR Workspace</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-5">Authorized staff access only.</p>
+            ${formHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    previewFrame = `
+      <div class="min-h-[480px] border border-slate-200 rounded-lg ${theme.canvasBg} flex items-center justify-center p-8">
+        <div class="w-full max-w-md bg-white border border-slate-200 rounded-lg p-8">
+          <div class="font-display text-base font-bold ${theme.accentText}">${esc(companyName)}</div>
+          <h3 class="font-display text-xl font-bold text-slate-900 mt-1.5">Sign in to your account</h3>
+          <p class="text-xs text-slate-500 mt-1 mb-6">${esc(companyTagline)}</p>
+          ${formHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">Login Page Style Preview</h1>
+          <p class="text-sm text-slate-500 mt-1">Live preview of <code>resources/views/auth/login.blade.php</code> styled with your selected theme and company details.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-md">
+          ${Object.values(LOGIN_STYLES)
+            .map(
+              (l) => `
+            <button type="button" data-pick-login="${l.key}" class="px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap transition-colors ${
+                loginStyle === l.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }">${esc(l.name)}</button>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+
+      ${previewFrame}
+    </div>
+  `;
+}
+
+function renderPublicPortalBar(): string {
+  const brand = getCompanyName();
+  return `
+    <div class="bg-white border border-slate-200 rounded-lg px-6 h-16 flex items-center justify-between gap-6">
+      <button type="button" data-nav="careers" class="font-display text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
+        ${esc(brand)}
+      </button>
+      <div class="flex items-center gap-6 text-xs font-medium text-slate-600">
+        <button type="button" data-nav="careers" class="hover:text-slate-900 whitespace-nowrap ${ui.view === 'careers' ? 'text-slate-900 font-semibold' : ''}">Open Positions</button>
+        <button type="button" data-nav="careers_track" class="hover:text-slate-900 whitespace-nowrap ${ui.view === 'careers_track' ? 'text-slate-900 font-semibold' : ''}">Track Application</button>
+      </div>
+      <button type="button" data-nav="login_preview" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">
+        Login
+      </button>
+    </div>
+  `;
+}
+
 function renderCareersView(): string {
   const activeJobs = appData.jobs.filter((j) => j.status === 'active');
+  const theme = getActiveTheme();
+  const brand = getCompanyName();
   return `
     <div class="space-y-6">
+      ${renderPublicPortalBar()}
+
       <div class="pb-6 border-b border-slate-200 flex flex-wrap items-end justify-between gap-4">
         <div class="max-w-2xl">
-          <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance">Open Positions at ${esc(appData.settings.companyName)}</h1>
+          <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance">Open Positions at ${esc(brand)}</h1>
           <p class="text-sm text-slate-600 mt-1">Only jobs marked <strong>Active</strong> in the HR Jobs Module are visible here. Applicants verify their mobile number with OTP before submission.</p>
         </div>
         <button type="button" data-nav="careers_track" class="px-4 py-2 border border-slate-300 bg-white text-slate-800 text-xs font-medium rounded-md hover:bg-slate-50 whitespace-nowrap">
@@ -1337,7 +1918,7 @@ function renderCareersView(): string {
                   </div>
                   <p class="text-sm text-slate-600 mt-2 max-w-2xl">${esc(job.summary)}</p>
                 </div>
-                <button type="button" data-apply-job="${job.id}" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0">
+                <button type="button" data-apply-job="${job.id}" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md whitespace-nowrap shrink-0">
                   Apply Now
                 </button>
               </div>
@@ -1345,6 +1926,10 @@ function renderCareersView(): string {
                 )
                 .join('')
         }
+      </div>
+
+      <div class="text-center text-xs text-slate-500 pt-2">
+        &copy; 2026 ${esc(brand)}. All rights reserved.
       </div>
     </div>
   `;
@@ -1477,96 +2062,167 @@ function renderCareersTrackView(): string {
   const app = appData.applications.find((a) => a.trackingCode.toUpperCase() === code);
   const job = app ? getJobById(app.jobId) : undefined;
   const meta = app ? WORKFLOW_STATUSES[app.status] : undefined;
+  const theme = getActiveTheme();
+  const brand = getCompanyName();
 
   return `
-    <div class="max-w-3xl space-y-6">
-      <div>
-        <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">Real-Time Application Status Tracker</h1>
-        <p class="text-sm text-slate-600 mt-1">Candidates track live workflow updates using their unique Tracking ID (polled via <code>/careers/track/{code}/status.json</code> in Laravel).</p>
-      </div>
+    <div class="space-y-6">
+      ${renderPublicPortalBar()}
 
-      <form id="track-lookup-form" class="flex gap-2">
-        <input type="text" name="code" value="${esc(ui.trackingCode)}" placeholder="APP-2026-48219" required class="flex-1 px-4 py-2.5 border border-slate-300 bg-white rounded-md text-sm font-mono uppercase" />
-        <button type="submit" class="px-5 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Track Status</button>
-      </form>
-
-      <div class="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-        <span>Sample tracking IDs:</span>
-        ${appData.applications
-          .slice(0, 4)
-          .map(
-            (a) =>
-              `<button type="button" data-track-code="${esc(a.trackingCode)}" class="font-mono text-blue-700 hover:underline">${esc(a.trackingCode)}</button>`
-          )
-          .join('<span>·</span>')}
-      </div>
-
-      ${
-        app && meta
-          ? `
-        <div class="bg-white border border-slate-200 rounded-lg p-6 space-y-6">
-          <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
-            <div>
-              <div class="font-mono text-xs text-slate-500">${esc(app.trackingCode)} · Mobile OTP Verified</div>
-              <h2 class="font-display text-xl font-bold text-slate-900 mt-0.5">${esc(app.fullName)}</h2>
-              <div class="text-sm text-slate-600">${esc(job?.title ?? 'Unknown Role')} · ${esc(job?.department ?? '')}</div>
-            </div>
-            <div class="text-right">
-              <div class="text-xs text-slate-500">Current Stage</div>
-              <div class="text-base font-semibold ${toneTextClass(meta.tone)}">${esc(meta.label)}</div>
-              <div class="text-xs text-slate-500 mt-0.5">Live synced with HR workflow</div>
-            </div>
-          </div>
-
-          <ol class="grid grid-cols-2 md:grid-cols-6 gap-2">
-            ${PIPELINE_STAGES.map((stKey, idx) => {
-              const st = WORKFLOW_STATUSES[stKey];
-              const done = meta.stepIndex >= idx && meta.stepIndex !== -1;
-              return `
-                <li class="border rounded-md p-2.5 text-xs ${
-                  done ? 'border-blue-700 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-500'
-                }">
-                  <div class="font-mono text-[10px]">0${idx + 1}</div>
-                  <div class="mt-0.5 leading-snug">${esc(st.label)}</div>
-                </li>
-              `;
-            }).join('')}
-          </ol>
-
-          ${
-            app.interviewAt
-              ? `<div class="p-4 border border-blue-200 bg-blue-50/70 rounded-md text-sm text-blue-950">
-                  <div class="font-semibold text-xs text-blue-800">Upcoming Interview Schedule</div>
-                  <div class="mt-1 font-mono text-xs">${esc(app.interviewAt.replace('T', ' '))} ${app.interviewLocation ? `· ${esc(app.interviewLocation)}` : ''}</div>
-                </div>`
-              : ''
-          }
-
-          <div>
-            <h3 class="font-display text-sm font-semibold text-slate-900 mb-3">Candidate Timeline</h3>
-            <ul class="divide-y divide-slate-200 border border-slate-200 rounded-md">
-              ${app.history
-                .filter((h) => h.visibleToCandidate)
-                .map(
-                  (h) => `
-                  <li class="p-4">
-                    <div class="flex items-center justify-between text-xs">
-                      <span class="font-semibold text-slate-900">${esc(WORKFLOW_STATUSES[h.toStatus].label)}</span>
-                      <span class="font-mono text-slate-500 tabular-nums">${esc(h.timestamp)}</span>
-                    </div>
-                    <p class="text-sm text-slate-600 mt-1">${esc(h.notes)}</p>
-                  </li>
-                `
-                )
-                .join('')}
-            </ul>
-          </div>
+      <div class="max-w-3xl mx-auto space-y-6">
+        <div>
+          <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">Real-Time Application Status Tracker</h1>
+          <p class="text-sm text-slate-600 mt-1">Candidates track live workflow updates using their unique Tracking ID (polled via <code>/careers/track/{code}/status.json</code> in Laravel).</p>
         </div>
-      `
-          : code
-            ? `<div class="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-slate-500">No application found for tracking code <span class="font-mono text-slate-900">${esc(code)}</span>.</div>`
-            : ''
-      }
+
+        <form id="track-lookup-form" class="flex gap-2">
+          <input type="text" name="code" value="${esc(ui.trackingCode)}" placeholder="APP-2026-48219" required class="flex-1 px-4 py-2.5 border border-slate-300 bg-white rounded-md text-sm font-mono uppercase" />
+          <button type="submit" class="px-5 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Track Status</button>
+        </form>
+
+        <div class="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+          <span>Sample IDs:</span>
+          ${appData.applications
+            .slice(0, 3)
+            .map(
+              (a) =>
+                `<button type="button" data-track-code="${esc(a.trackingCode)}" class="font-mono ${theme.accentText} hover:underline">${esc(a.trackingCode)}</button>`
+            )
+            .join('<span>·</span>')}
+          <span>·</span>
+          <button type="button" data-track-code="APP-2026-INVALID" class="font-mono text-amber-700 hover:underline">Test Invalid Code</button>
+        </div>
+
+        ${
+          app && meta
+            ? `
+          <div class="bg-white border border-slate-200 rounded-lg p-6 space-y-6">
+            <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div>
+                <div class="font-mono text-xs text-slate-500">${esc(app.trackingCode)} · Mobile OTP Verified</div>
+                <h2 class="font-display text-xl font-bold text-slate-900 mt-0.5">${esc(app.fullName)}</h2>
+                <div class="text-sm text-slate-600">${esc(job?.title ?? 'Unknown Role')} · ${esc(job?.department ?? '')}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-xs text-slate-500">Current Stage</div>
+                <div class="text-base font-semibold ${toneTextClass(meta.tone)}">${esc(meta.label)}</div>
+                <div class="text-xs text-slate-500 mt-0.5">Live synced with HR workflow</div>
+              </div>
+            </div>
+
+            <ol class="grid grid-cols-2 md:grid-cols-6 gap-2">
+              ${PIPELINE_STAGES.map((stKey, idx) => {
+                const st = WORKFLOW_STATUSES[stKey];
+                const done = meta.stepIndex >= idx && meta.stepIndex !== -1;
+                return `
+                  <li class="border rounded-md p-2.5 text-xs ${
+                    done ? `${theme.accentSoft} font-semibold` : 'border-slate-200 bg-slate-50 text-slate-500'
+                  }">
+                    <div class="font-mono text-[10px]">0${idx + 1}</div>
+                    <div class="mt-0.5 leading-snug">${esc(st.label)}</div>
+                  </li>
+                `;
+              }).join('')}
+            </ol>
+
+            ${
+              app.interviewAt
+                ? `<div class="p-4 border border-blue-200 bg-blue-50/70 rounded-md text-sm text-blue-950">
+                    <div class="font-semibold text-xs text-blue-800">Upcoming Interview Schedule</div>
+                    <div class="mt-1 font-mono text-xs">${esc(app.interviewAt.replace('T', ' '))} ${app.interviewLocation ? `· ${esc(app.interviewLocation)}` : ''}</div>
+                  </div>`
+                : ''
+            }
+
+            <div>
+              <h3 class="font-display text-sm font-semibold text-slate-900 mb-3">Candidate Timeline</h3>
+              <ul class="divide-y divide-slate-200 border border-slate-200 rounded-md">
+                ${app.history
+                  .filter((h) => h.visibleToCandidate)
+                  .map(
+                    (h) => `
+                    <li class="p-4">
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="font-semibold text-slate-900">${esc(WORKFLOW_STATUSES[h.toStatus].label)}</span>
+                        <span class="font-mono text-slate-500 tabular-nums">${esc(h.timestamp)}</span>
+                      </div>
+                      <p class="text-sm text-slate-600 mt-1">${esc(h.notes)}</p>
+                    </li>
+                  `
+                  )
+                  .join('')}
+              </ul>
+            </div>
+          </div>
+        `
+            : code
+              ? `
+          <div class="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+            <div class="h-1.5 w-full" style="background-color:${theme.accentHex}"></div>
+            <div class="p-8 sm:p-10">
+              <div class="flex flex-col items-center text-center">
+                <div class="w-14 h-14 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 mb-5">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"></circle>
+                    <path d="m21 21-4.3-4.3"></path>
+                    <path d="M11 8v3"></path>
+                    <path d="M11 14h.01"></path>
+                  </svg>
+                </div>
+
+                <div class="text-xs font-mono uppercase tracking-wider text-amber-700 font-semibold">Tracking Lookup Failed</div>
+                <h2 class="font-display text-2xl font-bold tracking-tight text-slate-900 mt-1.5">Incorrect Application Tracking Number</h2>
+                <p class="text-sm text-slate-600 mt-2.5 max-w-md leading-relaxed">
+                  We couldn&rsquo;t locate a candidate record at <strong class="text-slate-900">${esc(brand)}</strong> matching the tracking code you entered.
+                </p>
+
+                <div class="mt-5 inline-flex items-center gap-2.5 px-4 py-2 rounded-md border border-slate-200 bg-slate-50">
+                  <span class="text-xs text-slate-500">Entered Code:</span>
+                  <span class="font-mono text-sm font-semibold text-slate-900 tracking-wide">${esc(code)}</span>
+                </div>
+              </div>
+
+              <div class="mt-7 pt-6 border-t border-slate-200 rounded-lg bg-slate-50/70 p-5">
+                <h3 class="font-display text-xs font-semibold uppercase tracking-wide text-slate-700 mb-3">Quick things to check</h3>
+                <ul class="space-y-2 text-xs text-slate-600">
+                  <li class="flex items-start gap-2.5">
+                    <span class="font-mono text-slate-400 mt-0.5">01</span>
+                    <span>Confirm the format starts with <code class="font-mono text-slate-800 bg-white px-1.5 py-0.5 rounded border border-slate-200">APP-2026-XXXXX</code> including hyphens.</span>
+                  </li>
+                  <li class="flex items-start gap-2.5">
+                    <span class="font-mono text-slate-400 mt-0.5">02</span>
+                    <span>Check for commonly confused characters (such as <code class="font-mono text-slate-800">0</code> vs. <code class="font-mono text-slate-800">O</code>) and extra spaces.</span>
+                  </li>
+                  <li class="flex items-start gap-2.5">
+                    <span class="font-mono text-slate-400 mt-0.5">03</span>
+                    <span>Copy the tracking ID directly from your submission confirmation from ${esc(brand)}.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="mt-7 pt-6 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <button type="button" data-nav="careers" class="px-4 py-2 border border-slate-300 bg-white text-slate-800 text-xs font-medium rounded-md hover:bg-slate-50 whitespace-nowrap">
+                  &larr; Browse Open Positions
+                </button>
+                <div class="flex items-center gap-4 text-xs">
+                  ${
+                    appData.settings.companyEmail
+                      ? `<a href="mailto:${esc(appData.settings.companyEmail)}" class="font-medium ${theme.accentText} hover:underline whitespace-nowrap">Contact ${esc(brand)} HR</a>`
+                      : ''
+                  }
+                  <button type="button" data-action="clear-track" class="text-slate-500 hover:text-slate-800 whitespace-nowrap">Clear Search</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `
+              : ''
+        }
+      </div>
+
+      <div class="text-center text-xs text-slate-500 pt-2">
+        &copy; 2026 ${esc(brand)}. All rights reserved.
+      </div>
     </div>
   `;
 }
@@ -1647,6 +2303,8 @@ function renderMainContent(): string {
       return renderSettingsView();
     case 'installer':
       return renderInstallerView();
+    case 'login_preview':
+      return renderLoginPreviewView();
     case 'careers':
       return renderCareersView();
     case 'careers_apply':
@@ -1662,6 +2320,10 @@ function render(): void {
   const root = document.getElementById('root');
   if (!root) return;
 
+  document.title = `${getCompanyName()} — HRMS`;
+  const theme = getActiveTheme();
+  const isHorizontal = appData.settings.menuStyle === 'top-horizontal';
+
   const toastHtml = ui.toast
     ? `<div class="mb-6 px-4 py-3 rounded-md text-sm border ${
         ui.toast.type === 'error'
@@ -1673,10 +2335,10 @@ function render(): void {
     : '';
 
   root.innerHTML = `
-    <div class="min-h-screen flex bg-slate-50 text-slate-900">
-      ${renderSidebar()}
+    <div class="min-h-screen ${isHorizontal ? 'flex flex-col' : 'flex'} ${theme.canvasBg} text-slate-900">
+      ${renderNavigationShell()}
       <div class="flex-1 flex flex-col min-w-0">
-        <header class="h-16 bg-white border-b border-slate-200 px-8 flex items-center justify-between gap-6 shrink-0">
+        <header class="h-14 bg-white border-b border-slate-200 px-8 flex items-center justify-between gap-6 shrink-0">
           <div class="text-sm text-slate-500 truncate">${esc(getBreadcrumb())}</div>
           <div class="flex items-center gap-3 shrink-0">${renderHeaderActions()}</div>
         </header>
@@ -1702,9 +2364,58 @@ document.addEventListener('click', (event) => {
     return;
   }
 
+  const settingsTabEl = target.closest<HTMLElement>('[data-open-settings-tab]');
+  if (settingsTabEl) {
+    const tab = settingsTabEl.dataset.openSettingsTab as UiState['settingsTab'];
+    if (tab === 'appearance' && !isSuperAdmin()) {
+      showToast('Only Super Admins can manage Settings > Appearance.', 'error');
+      return;
+    }
+    ui.view = 'settings';
+    ui.settingsTab = tab;
+    render();
+    return;
+  }
+
   const installerEl = target.closest<HTMLElement>('[data-installer-goto]');
   if (installerEl) {
-    ui.installerStep = Number(installerEl.dataset.installerGoto) as 1 | 2 | 3 | 4 | 5;
+    ui.installerStep = Number(installerEl.dataset.installerGoto) as 1 | 2 | 3 | 4 | 5 | 6;
+    render();
+    return;
+  }
+
+  const pickThemeEl = target.closest<HTMLElement>('[data-pick-theme]');
+  if (pickThemeEl) {
+    if (ui.view === 'settings' && !isSuperAdmin()) {
+      showToast('Only Super Admins can change the color theme.', 'error');
+      return;
+    }
+    appData.settings.uiTheme = pickThemeEl.dataset.pickTheme as ThemeKey;
+    saveAppData(appData);
+    render();
+    return;
+  }
+
+  const pickMenuEl = target.closest<HTMLElement>('[data-pick-menu]');
+  if (pickMenuEl) {
+    if (ui.view === 'settings' && !isSuperAdmin()) {
+      showToast('Only Super Admins can change the menu style.', 'error');
+      return;
+    }
+    appData.settings.menuStyle = pickMenuEl.dataset.pickMenu as MenuStyleKey;
+    saveAppData(appData);
+    render();
+    return;
+  }
+
+  const pickLoginEl = target.closest<HTMLElement>('[data-pick-login]');
+  if (pickLoginEl) {
+    if (ui.view === 'settings' && !isSuperAdmin()) {
+      showToast('Only Super Admins can change the login page style.', 'error');
+      return;
+    }
+    appData.settings.loginStyle = pickLoginEl.dataset.pickLogin as LoginStyleKey;
+    saveAppData(appData);
     render();
     return;
   }
@@ -1865,7 +2576,10 @@ document.addEventListener('click', (event) => {
       }
     } else if (action === 'download-laravel') {
       downloadLaravelProjectBundle();
-      showToast('Downloaded meridian-hrms-laravel-mysql.sh bundle containing all Laravel & MySQL files.');
+      showToast('Downloaded laravel-hrms-mysql.sh bundle containing all Laravel & MySQL files.');
+    } else if (action === 'clear-track') {
+      ui.trackingCode = '';
+      render();
     } else if (action === 'reset-demo') {
       appData = createInitialData();
       saveAppData(appData);
@@ -2169,6 +2883,22 @@ document.addEventListener('submit', (event) => {
     return;
   }
 
+  if (form.id === 'appearance-settings-form') {
+    if (!isSuperAdmin()) {
+      showToast('Only Super Admins can update Settings > Appearance.', 'error');
+      return;
+    }
+    appData.settings.companyName = String(fd.get('companyName') ?? '').trim() || appData.settings.companyName;
+    appData.settings.companyTagline = String(fd.get('companyTagline') ?? '').trim();
+    appData.settings.companyEmail = String(fd.get('companyEmail') ?? '').trim();
+    appData.settings.companyPhone = String(fd.get('companyPhone') ?? '').trim();
+    appData.settings.companyWebsite = String(fd.get('companyWebsite') ?? '').trim();
+    appData.settings.companyAddress = String(fd.get('companyAddress') ?? '').trim();
+    saveAppData(appData);
+    showToast(`Appearance & company branding saved for ${appData.settings.companyName}.`);
+    return;
+  }
+
   if (form.id === 'installer-step5-form') {
     const pass = String(fd.get('password') ?? '');
     const confirm = String(fd.get('passwordConfirm') ?? '');
@@ -2176,15 +2906,27 @@ document.addEventListener('submit', (event) => {
       showToast('Passwords do not match.', 'error');
       return;
     }
-    appData.settings.companyName = String(fd.get('companyName') ?? '').trim();
     appData.settings.superAdmin = {
       name: String(fd.get('name') ?? '').trim(),
       email: String(fd.get('email') ?? '').trim(),
     };
+    saveAppData(appData);
+    ui.installerStep = 6;
+    showToast('Super Admin account created. Now select your theme, menu style, login style, and company details.');
+    return;
+  }
+
+  if (form.id === 'installer-step6-form') {
+    appData.settings.companyName = String(fd.get('companyName') ?? '').trim() || appData.settings.companyName;
+    appData.settings.companyTagline = String(fd.get('companyTagline') ?? '').trim();
+    appData.settings.companyEmail = String(fd.get('companyEmail') ?? '').trim();
+    appData.settings.companyPhone = String(fd.get('companyPhone') ?? '').trim();
+    appData.settings.companyWebsite = String(fd.get('companyWebsite') ?? '').trim();
+    appData.settings.companyAddress = String(fd.get('companyAddress') ?? '').trim();
     appData.settings.installed = true;
     saveAppData(appData);
     ui.view = 'dashboard';
-    showToast('Super Admin created and installer locked. Welcome to Meridian HRMS.');
+    showToast(`Installation complete! Welcome to ${appData.settings.companyName}.`);
   }
 });
 

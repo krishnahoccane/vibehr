@@ -1,5 +1,5 @@
 @extends('layouts.public')
-@section('title', "Apply: {$job->title} — Meridian Careers")
+@section('title', "Apply: {$job->title} — " . $branding['company_name'])
 
 @section('content')
 <div class="mb-6">

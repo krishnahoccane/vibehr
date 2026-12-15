@@ -14,10 +14,29 @@ class SettingsController extends Controller
     {
     }
 
-    public function index(): View
+    public function index(Request $request): View
+    {
+        $defaultTab = $request->user()?->isSuperAdmin() ? 'appearance' : 'firebase';
+        $activeTab = (string) $request->query('tab', $defaultTab);
+
+        if ($activeTab === 'appearance' && ! $request->user()?->isSuperAdmin()) {
+            $activeTab = 'firebase';
+        }
+
+        return $this->renderSettingsView($activeTab);
+    }
+
+    public function appearance(Request $request): View
+    {
+        abort_unless($request->user()?->isSuperAdmin(), 403, 'Only Super Admins can manage appearance settings.');
+
+        return $this->renderSettingsView('appearance');
+    }
+
+    private function renderSettingsView(string $activeTab): View
     {
         $firebase = Setting::firebasePublicConfig();
-        $companyName = Setting::getValue('company_name', config('app.name'));
+        $companyName = Setting::getValue('company_name', config('app.name', 'Company HRMS'));
         $smtp = [
             'host' => env('MAIL_HOST', ''),
             'port' => env('MAIL_PORT', 587),
@@ -30,8 +49,64 @@ class SettingsController extends Controller
             'host' => env('REDIS_HOST', '127.0.0.1'),
             'port' => env('REDIS_PORT', 6379),
         ];
+        $themes = Setting::availableThemes();
+        $loginStyles = Setting::availableLoginStyles();
+        $menuStyles = Setting::availableMenuStyles();
 
-        return view('settings.index', compact('firebase', 'companyName', 'smtp', 'redis'));
+        return view('settings.index', compact(
+            'activeTab',
+            'firebase',
+            'companyName',
+            'smtp',
+            'redis',
+            'themes',
+            'loginStyles',
+            'menuStyles'
+        ));
+    }
+
+    public function updateAppearance(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()?->isSuperAdmin(), 403, 'Only Super Admins can update theme, login style, and menu style.');
+
+        $themeKeys = array_keys(Setting::availableThemes());
+        $loginKeys = array_keys(Setting::availableLoginStyles());
+        $menuKeys = array_keys(Setting::availableMenuStyles());
+
+        $data = $request->validate([
+            'ui_theme' => ['required', 'in:' . implode(',', $themeKeys)],
+            'login_style' => ['required', 'in:' . implode(',', $loginKeys)],
+            'menu_style' => ['required', 'in:' . implode(',', $menuKeys)],
+            'company_name' => ['required', 'string', 'max:140'],
+            'company_tagline' => ['nullable', 'string', 'max:200'],
+            'company_email' => ['nullable', 'email', 'max:160'],
+            'company_phone' => ['nullable', 'string', 'max:40'],
+            'company_website' => ['nullable', 'url', 'max:200'],
+            'company_address' => ['nullable', 'string', 'max:240'],
+            'company_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,svg,webp', 'max:2048'],
+        ]);
+
+        Setting::setValue('appearance', 'ui_theme', $data['ui_theme']);
+        Setting::setValue('appearance', 'login_style', $data['login_style']);
+        Setting::setValue('appearance', 'menu_style', $data['menu_style']);
+        Setting::setValue('company', 'company_name', $data['company_name']);
+        Setting::setValue('company', 'company_tagline', $data['company_tagline'] ?? '');
+        Setting::setValue('company', 'company_email', $data['company_email'] ?? '');
+        Setting::setValue('company', 'company_phone', $data['company_phone'] ?? '');
+        Setting::setValue('company', 'company_website', $data['company_website'] ?? '');
+        Setting::setValue('company', 'company_address', $data['company_address'] ?? '');
+
+        if ($request->hasFile('company_logo')) {
+            $logoPath = $request->file('company_logo')->store('branding', 'public');
+            Setting::setValue('company', 'company_logo', $logoPath);
+        }
+
+        $this->envWriter->update([
+            'APP_NAME' => $data['company_name'],
+        ]);
+
+        return redirect()->route('admin.settings.appearance.edit')
+            ->with('success', 'Appearance (theme, menu style, login style) and company profile updated.');
     }
 
     /**

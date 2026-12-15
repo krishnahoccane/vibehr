@@ -134,11 +134,19 @@ class CareerPortalController extends Controller
         return view('careers.track', ['application' => null]);
     }
 
-    public function track(string $trackingCode): View
+    public function track(string $trackingCode): View|\Illuminate\Http\Response
     {
+        $normalizedCode = strtoupper(trim($trackingCode));
+
         $application = JobApplication::with(['jobPosting', 'statusHistories' => function ($q) {
             $q->where('visible_to_candidate', true)->orderByDesc('created_at');
-        }])->where('tracking_code', strtoupper($trackingCode))->firstOrFail();
+        }])->where('tracking_code', $normalizedCode)->first();
+
+        if (! $application) {
+            return response()->view('careers.track-not-found', [
+                'enteredCode' => $normalizedCode,
+            ], 404);
+        }
 
         $stages = ApplicationStatus::pipelineStages();
 
@@ -152,7 +160,13 @@ class CareerPortalController extends Controller
     {
         $application = JobApplication::with(['jobPosting:id,title,department,location', 'statusHistories' => function ($q) {
             $q->where('visible_to_candidate', true)->orderByDesc('created_at');
-        }])->where('tracking_code', strtoupper($trackingCode))->firstOrFail();
+        }])->where('tracking_code', strtoupper(trim($trackingCode)))->first();
+
+        if (! $application) {
+            return response()->json([
+                'error' => 'Incorrect application tracking number.',
+            ], 404);
+        }
 
         return response()->json([
             'tracking_code' => $application->tracking_code,

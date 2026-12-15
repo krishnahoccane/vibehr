@@ -1,10 +1,10 @@
 @extends('layouts.public')
-@section('title', 'Open Positions — ' . $companyName)
+@section('title', 'Open Positions — ' . $branding['company_name'])
 
 @section('content')
 <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-slate-200 mb-8">
     <div class="max-w-2xl">
-        <h1 class="font-display text-3xl font-bold tracking-tight text-slate-900">Open Positions at {{ $companyName }}</h1>
+        <h1 class="font-display text-3xl font-bold tracking-tight text-slate-900">Open Positions at {{ $branding['company_name'] }}</h1>
         <p class="text-slate-600 mt-2">Apply online with mobile OTP verification and follow every stage of your application in real time.</p>
     </div>
     <a href="{{ route('careers.track.form') }}" class="px-4 py-2.5 border border-slate-300 bg-white text-slate-800 text-sm font-medium rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0">
@@ -32,7 +32,7 @@
                 </div>
                 <p class="text-sm text-slate-600 mt-2 max-w-2xl">{{ $job->summary }}</p>
             </div>
-            <a href="{{ route('careers.show', $job->slug) }}" class="px-5 py-2.5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 whitespace-nowrap shrink-0">
+            <a href="{{ route('careers.show', $job->slug) }}" class="px-5 py-2.5 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95 whitespace-nowrap shrink-0">
                 View &amp; Apply
             </a>
         </div>

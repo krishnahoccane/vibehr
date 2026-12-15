@@ -1,6 +1,6 @@
 @extends('layouts.admin')
-@section('title', ($role->exists ? 'Edit Role' : 'Create Role') . ' — Meridian HRMS')
-@section('breadcrumb', 'HR Workspace / Roles / ' . ($role->exists ? $role->name : 'New Role'))
+@section('title', ($role->exists ? 'Edit Role' : 'Create Role') . ' — ' . $branding['company_name'])
+@section('breadcrumb', $branding['company_name'] . ' / Roles / ' . ($role->exists ? $role->name : 'New Role'))
 
 @section('content')
 <div class="max-w-4xl">

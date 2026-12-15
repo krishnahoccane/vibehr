@@ -26,6 +26,8 @@ Route::prefix('install')->name('install.')->middleware('not.installed')->group(f
     Route::post('/smtp', [InstallController::class, 'saveSmtp'])->name('step4.save');
     Route::get('/admin', [InstallController::class, 'step5'])->name('step5');
     Route::post('/admin', [InstallController::class, 'createSuperAdmin'])->name('step5.save');
+    Route::get('/appearance', [InstallController::class, 'step6'])->name('step6');
+    Route::post('/appearance', [InstallController::class, 'saveAppearance'])->name('step6.save');
 });
 
 /*
@@ -89,10 +91,16 @@ Route::middleware('installed')->group(function () {
             ->middleware('permission:applications.update_status')
             ->name('applications.transition');
 
-        // System Settings (Firebase OTP, SMTP, Redis, Company Profile)
+        // System Settings (Appearance, Firebase OTP, SMTP, Redis, Company Profile)
         Route::get('/settings', [SettingsController::class, 'index'])
             ->middleware('permission:settings.view')
             ->name('settings.index');
+        Route::get('/settings/appearance', [SettingsController::class, 'appearance'])
+            ->middleware('permission:settings.manage')
+            ->name('settings.appearance.edit');
+        Route::post('/settings/appearance', [SettingsController::class, 'updateAppearance'])
+            ->middleware('permission:settings.manage')
+            ->name('settings.appearance');
         Route::post('/settings/firebase', [SettingsController::class, 'updateFirebase'])
             ->middleware('permission:settings.manage')
             ->name('settings.firebase');

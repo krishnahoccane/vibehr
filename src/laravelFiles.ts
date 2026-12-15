@@ -78,14 +78,14 @@ export function downloadLaravelProjectBundle(): void {
 
   lines.push('chmod +x artisan');
   lines.push('chmod -R 775 storage bootstrap/cache');
-  lines.push('echo "Meridian HRMS extracted into $(pwd)."');
+  lines.push('echo "Laravel HRMS extracted into $(pwd)."');
   lines.push('echo "No CLI commands needed — open https://your-domain.com/install in your browser to complete setup."');
 
   const blob = new Blob([lines.join('\n')], { type: 'text/x-shellscript;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'meridian-hrms-laravel-mysql.sh';
+  a.download = 'laravel-hrms-mysql.sh';
   document.body.appendChild(a);
   a.click();
   a.remove();

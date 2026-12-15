@@ -1,10 +1,10 @@
 @extends('layouts.admin')
-@section('title', 'Roles & Permissions — Meridian HRMS')
-@section('breadcrumb', 'HR Workspace / Roles & Permissions')
+@section('title', 'Roles & Permissions — ' . $branding['company_name'])
+@section('breadcrumb', $branding['company_name'] . ' / Roles & Permissions')
 
 @section('header_actions')
     @if(auth()->user()->hasPermission('roles.create'))
-        <a href="{{ route('admin.roles.create') }}" class="px-4 py-2 bg-blue-700 text-white text-xs font-medium rounded-md hover:bg-blue-800 whitespace-nowrap">
+        <a href="{{ route('admin.roles.create') }}" class="px-4 py-2 hrms-accent-bg text-white text-xs font-medium rounded-md hover:opacity-95 whitespace-nowrap">
             Create Role
         </a>
     @endif

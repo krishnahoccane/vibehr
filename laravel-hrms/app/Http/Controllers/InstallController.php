@@ -223,7 +223,7 @@ class InstallController extends Controller
     }
 
     /**
-     * Step 5: Create Super Admin Account & Finalize Installation.
+     * Step 5: Create Super Admin Account (Company Info moved to Step 6).
      */
     public function step5(): View
     {
@@ -236,7 +236,6 @@ class InstallController extends Controller
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:160', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'company_name' => ['nullable', 'string', 'max:140'],
         ]);
 
         $superAdminRole = Role::where('slug', 'super-admin')->firstOrFail();
@@ -250,20 +249,68 @@ class InstallController extends Controller
             'is_active' => true,
         ]);
 
-        if (! empty($data['company_name'])) {
-            \App\Models\Setting::setValue('general', 'company_name', $data['company_name']);
+        Auth::login($user);
+
+        return redirect()->route('install.step6')
+            ->with('success', 'Super Admin account created. Now personalize your theme, login page, menu style, and company details.');
+    }
+
+    /**
+     * Step 6: Theme, Login Page Style, Menu Style & Company Information.
+     */
+    public function step6(): View
+    {
+        $themes = \App\Models\Setting::availableThemes();
+        $loginStyles = \App\Models\Setting::availableLoginStyles();
+        $menuStyles = \App\Models\Setting::availableMenuStyles();
+
+        return view('install.step6-appearance', compact('themes', 'loginStyles', 'menuStyles'));
+    }
+
+    public function saveAppearance(Request $request): RedirectResponse
+    {
+        $themeKeys = array_keys(\App\Models\Setting::availableThemes());
+        $loginKeys = array_keys(\App\Models\Setting::availableLoginStyles());
+        $menuKeys = array_keys(\App\Models\Setting::availableMenuStyles());
+
+        $data = $request->validate([
+            'ui_theme' => ['required', 'in:' . implode(',', $themeKeys)],
+            'login_style' => ['required', 'in:' . implode(',', $loginKeys)],
+            'menu_style' => ['required', 'in:' . implode(',', $menuKeys)],
+            'company_name' => ['required', 'string', 'max:140'],
+            'company_tagline' => ['nullable', 'string', 'max:200'],
+            'company_email' => ['nullable', 'email', 'max:160'],
+            'company_phone' => ['nullable', 'string', 'max:40'],
+            'company_website' => ['nullable', 'url', 'max:200'],
+            'company_address' => ['nullable', 'string', 'max:240'],
+            'company_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,svg,webp', 'max:2048'],
+        ]);
+
+        \App\Models\Setting::setValue('appearance', 'ui_theme', $data['ui_theme']);
+        \App\Models\Setting::setValue('appearance', 'login_style', $data['login_style']);
+        \App\Models\Setting::setValue('appearance', 'menu_style', $data['menu_style']);
+
+        \App\Models\Setting::setValue('company', 'company_name', $data['company_name']);
+        \App\Models\Setting::setValue('company', 'company_tagline', $data['company_tagline'] ?? '');
+        \App\Models\Setting::setValue('company', 'company_email', $data['company_email'] ?? '');
+        \App\Models\Setting::setValue('company', 'company_phone', $data['company_phone'] ?? '');
+        \App\Models\Setting::setValue('company', 'company_website', $data['company_website'] ?? '');
+        \App\Models\Setting::setValue('company', 'company_address', $data['company_address'] ?? '');
+
+        if ($request->hasFile('company_logo')) {
+            $logoPath = $request->file('company_logo')->store('branding', 'public');
+            \App\Models\Setting::setValue('company', 'company_logo', $logoPath);
         }
 
         $this->envWriter->update([
+            'APP_NAME' => $data['company_name'],
             'APP_INSTALLED' => true,
         ]);
 
         file_put_contents(storage_path('installed'), 'Installed at ' . now()->toIso8601String() . PHP_EOL);
         Artisan::call('config:clear');
 
-        Auth::login($user);
-
         return redirect()->route('admin.dashboard')
-            ->with('success', 'Installation complete. Welcome to Meridian HRMS.');
+            ->with('success', 'Installation complete! Welcome to ' . $data['company_name'] . '.');
     }
 }

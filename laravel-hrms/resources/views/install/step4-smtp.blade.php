@@ -42,7 +42,7 @@
         </div>
         <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">From Name</label>
-            <input type="text" name="mail_from_name" value="{{ old('mail_from_name', 'Meridian HR') }}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+            <input type="text" name="mail_from_name" value="{{ old('mail_from_name') }}" placeholder="Company HR Team" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
         </div>
     </div>
 

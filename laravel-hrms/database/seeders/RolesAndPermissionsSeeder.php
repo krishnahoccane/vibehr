@@ -108,10 +108,18 @@ class RolesAndPermissionsSeeder extends Seeder
             $role->permissions()->sync($syncIds);
         }
 
-        // Seed default Settings keys (including Firebase OTP configuration)
+        // Seed default Settings keys (Company Info, Appearance, and Firebase OTP)
         $defaultSettings = [
-            ['group' => 'general', 'key' => 'company_name', 'value' => 'Meridian Technologies', 'is_encrypted' => false],
-            ['group' => 'general', 'key' => 'company_website', 'value' => 'https://meridian.example.com', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_name', 'value' => config('app.name', 'Company HRMS'), 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_tagline', 'value' => 'Modern People Operations & Talent Acquisition', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_email', 'value' => '', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_phone', 'value' => '', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_website', 'value' => '', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_address', 'value' => '', 'is_encrypted' => false],
+            ['group' => 'company', 'key' => 'company_logo', 'value' => '', 'is_encrypted' => false],
+            ['group' => 'appearance', 'key' => 'ui_theme', 'value' => 'slate-cobalt', 'is_encrypted' => false],
+            ['group' => 'appearance', 'key' => 'login_style', 'value' => 'split-brand', 'is_encrypted' => false],
+            ['group' => 'appearance', 'key' => 'menu_style', 'value' => 'sidebar-light', 'is_encrypted' => false],
             ['group' => 'firebase', 'key' => 'firebase_otp_enabled', 'value' => '1', 'is_encrypted' => false],
             ['group' => 'firebase', 'key' => 'firebase_api_key', 'value' => '', 'is_encrypted' => false],
             ['group' => 'firebase', 'key' => 'firebase_auth_domain', 'value' => '', 'is_encrypted' => false],

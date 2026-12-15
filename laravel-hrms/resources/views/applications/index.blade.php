@@ -1,6 +1,6 @@
 @extends('layouts.admin')
-@section('title', 'Applications — Meridian HRMS')
-@section('breadcrumb', 'HR Workspace / Applications')
+@section('title', 'Applications — ' . $branding['company_name'])
+@section('breadcrumb', $branding['company_name'] . ' / Applications')
 
 @section('content')
 <div class="flex flex-wrap items-end justify-between gap-4 mb-6">

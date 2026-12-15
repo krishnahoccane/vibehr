@@ -180,7 +180,7 @@ $readyToBootstrap = $phpVersionOk && $envReady && $keyReady && $storageWritable 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Meridian HRMS — Web Setup Installer</title>
+    <title>HRMS — Web Setup Installer</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <style>
@@ -192,11 +192,11 @@ $readyToBootstrap = $phpVersionOk && $envReady && $keyReady && $storageWritable 
 <body class="bg-slate-50 text-slate-900 min-h-screen py-10 px-4">
     <div class="max-w-3xl mx-auto">
         <div class="mb-8">
-            <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">Meridian HRMS Installation</h1>
+            <h1 class="font-display text-2xl font-bold tracking-tight text-slate-900">HRMS Installation</h1>
             <p class="text-sm text-slate-500 mt-1">Zero-CLI browser setup — environment configuration and application key were generated automatically.</p>
         </div>
 
-        <ol class="grid grid-cols-5 gap-2 mb-8">
+        <ol class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 mb-8">
             <li class="border border-blue-700 bg-white text-slate-900 font-semibold rounded-md px-3 py-2.5 text-xs">
                 <div class="font-mono text-[11px]">Step 1</div>
                 <div class="truncate mt-0.5">Prerequisites</div>
@@ -216,6 +216,10 @@ $readyToBootstrap = $phpVersionOk && $envReady && $keyReady && $storageWritable 
             <li class="border border-slate-200 bg-slate-100/60 text-slate-500 rounded-md px-3 py-2.5 text-xs">
                 <div class="font-mono text-[11px]">Step 5</div>
                 <div class="truncate mt-0.5">Super Admin</div>
+            </li>
+            <li class="border border-slate-200 bg-slate-100/60 text-slate-500 rounded-md px-3 py-2.5 text-xs">
+                <div class="font-mono text-[11px]">Step 6</div>
+                <div class="truncate mt-0.5">Theme &amp; Company</div>
             </li>
         </ol>
 

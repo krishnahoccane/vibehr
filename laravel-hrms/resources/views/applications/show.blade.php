@@ -1,6 +1,6 @@
 @extends('layouts.admin')
-@section('title', "Application {$application->tracking_code} — Meridian HRMS")
-@section('breadcrumb', "HR Workspace / Applications / {$application->tracking_code}")
+@section('title', "Application {$application->tracking_code} — " . $branding['company_name'])
+@section('breadcrumb', $branding['company_name'] . " / Applications / {$application->tracking_code}")
 
 @section('content')
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
