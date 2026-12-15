@@ -27,8 +27,8 @@
         <header class="{{ $theme['panel_dark'] }} text-white border-b border-white/10">
             <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
                 <a href="{{ route('admin.dashboard') }}" class="font-display text-base font-bold tracking-tight whitespace-nowrap shrink-0 flex items-center gap-2.5">
-                    @if(!empty($branding['company_logo']))
-                        <img src="{{ asset('storage/' . $branding['company_logo']) }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-cover">
+                    @if(!empty($branding['company_logo_url']))
+                        <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-contain bg-white/90 p-0.5">
                     @endif
                     <span>{{ $branding['company_name'] }}</span>
                 </a>
@@ -46,10 +46,7 @@
                         <a href="{{ route('admin.roles.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.roles.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Roles</a>
                     @endif
                     @if(auth()->user()->hasPermission('settings.view'))
-                        <a href="{{ route('admin.settings.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.settings.index') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Settings</a>
-                    @endif
-                    @if(auth()->user()->isSuperAdmin())
-                        <a href="{{ route('admin.settings.appearance.edit') }}" class="whitespace-nowrap {{ request()->routeIs('admin.settings.appearance.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Appearance</a>
+                        <a href="{{ route('admin.settings.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.settings.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Settings</a>
                     @endif
                 </nav>
                 <form method="POST" action="{{ route('logout') }}" class="shrink-0">
@@ -62,8 +59,8 @@
         <aside class="{{ $isCompact ? 'w-24' : 'w-64' }} {{ $isDarkSidebar ? $theme['panel_dark'] . ' text-white border-r border-white/10' : 'bg-white text-slate-900 border-r border-slate-200' }} flex flex-col shrink-0">
             <div class="h-16 px-4 flex items-center {{ $isCompact ? 'justify-center' : '' }} border-b {{ $isDarkSidebar ? 'border-white/10' : 'border-slate-200' }}">
                 <a href="{{ route('admin.dashboard') }}" class="font-display text-base font-bold tracking-tight whitespace-nowrap truncate flex items-center gap-2">
-                    @if(!empty($branding['company_logo']))
-                        <img src="{{ asset('storage/' . $branding['company_logo']) }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-cover shrink-0">
+                    @if(!empty($branding['company_logo_url']))
+                        <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-contain shrink-0 {{ $isDarkSidebar ? 'bg-white/90 p-0.5' : '' }}">
                     @endif
                     <span>{{ $isCompact ? strtoupper(substr($branding['company_name'], 0, 2)) : $branding['company_name'] }}</span>
                 </a>
@@ -86,10 +83,7 @@
                     <a href="{{ route('admin.roles.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.roles.*') ? $navActive : $navIdle }}">{{ $isCompact ? 'RBAC' : 'Roles & Permissions' }}</a>
                 @endif
                 @if(auth()->user()->hasPermission('settings.view'))
-                    <a href="{{ route('admin.settings.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.settings.index') ? $navActive : $navIdle }}">Settings</a>
-                @endif
-                @if(auth()->user()->isSuperAdmin() && !$isCompact)
-                    <a href="{{ route('admin.settings.appearance.edit') }}" class="block pl-7 pr-3 py-1.5 text-xs rounded-md {{ request()->routeIs('admin.settings.appearance.*') ? $navActive : $navIdle }}">Appearance</a>
+                    <a href="{{ route('admin.settings.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.settings.*') ? $navActive : $navIdle }}">Settings</a>
                 @endif
                 <div class="pt-4 mt-4 border-t {{ $isDarkSidebar ? 'border-white/10' : 'border-slate-200' }}">
                     <a href="{{ route('careers.index') }}" target="_blank" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ $isDarkSidebar ? 'text-white/80 hover:bg-white/10' : 'hrms-accent-text hover:bg-slate-100' }}">{{ $isCompact ? 'Portal' : 'Public Careers Portal' }}</a>

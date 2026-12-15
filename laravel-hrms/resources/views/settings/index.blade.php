@@ -68,7 +68,16 @@
                         <input type="url" name="company_website" value="{{ old('company_website', $branding['company_website']) }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                     </div>
                     <div>
-                        <label class="block text-xs font-medium text-slate-700 mb-1">Company Logo (PNG/JPG/SVG)</label>
+                        <label class="block text-xs font-medium text-slate-700 mb-1">Company Logo (PNG/JPG/SVG/WebP)</label>
+                        @if(!empty($branding['company_logo_url']))
+                            <div class="flex items-center gap-3 mb-2 p-2 rounded border border-slate-200 bg-slate-50">
+                                <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-9 w-9 rounded object-contain bg-white border border-slate-200 p-0.5">
+                                <label class="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                                    <input type="checkbox" name="remove_logo" value="1" class="rounded border-slate-300">
+                                    Remove current logo
+                                </label>
+                            </div>
+                        @endif
                         <input type="file" name="company_logo" accept=".png,.jpg,.jpeg,.svg,.webp" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white">
                     </div>
                 </div>
@@ -130,42 +139,145 @@
             </div>
         </form>
     @elseif($activeTab === 'smtp')
-        {{-- SMTP Settings --}}
-        <form method="POST" action="{{ route('admin.settings.smtp') }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+        {{-- SMTP Settings (Test Email Required Before Saving) --}}
+        <form id="settings-smtp-form" method="POST" action="{{ route('admin.settings.smtp') }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
             @csrf
             <div class="border-b border-slate-200 pb-4">
                 <h2 class="font-display text-base font-semibold text-slate-900">SMTP Mail Settings</h2>
-                <p class="text-xs text-slate-500 mt-0.5">Outbound email credentials for automated workflow status alerts.</p>
+                <p class="text-xs text-slate-500 mt-0.5">Send a test email to confirm your outbound SMTP credentials before saving changes.</p>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div class="md:col-span-2">
                     <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host</label>
-                    <input type="text" name="mail_host" value="{{ $smtp['host'] }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <input type="text" name="mail_host" value="{{ old('mail_host', $smtp['host']) }}" required data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1">Port</label>
-                    <input type="number" name="mail_port" value="{{ $smtp['port'] }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono">
+                    <input type="number" name="mail_port" value="{{ old('mail_port', $smtp['port']) }}" required data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1">Username</label>
-                    <input type="text" name="mail_username" value="{{ $smtp['username'] }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <input type="text" name="mail_username" value="{{ old('mail_username', $smtp['username']) }}" required data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-slate-700 mb-1">New Password (optional)</label>
-                    <input type="password" name="mail_password" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Password (leave blank to keep current)</label>
+                    <input type="password" name="mail_password" data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
                 <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">Encryption</label>
+                    <select name="mail_encryption" data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+                        @php $enc = old('mail_encryption', $smtp['encryption'] ?? 'tls'); @endphp
+                        <option value="tls" {{ $enc === 'tls' ? 'selected' : '' }}>TLS</option>
+                        <option value="ssl" {{ $enc === 'ssl' ? 'selected' : '' }}>SSL</option>
+                        <option value="none" {{ $enc === 'none' ? 'selected' : '' }}>None</option>
+                    </select>
+                </div>
+                <div class="md:col-span-2">
                     <label class="block text-xs font-medium text-slate-700 mb-1">From Address</label>
-                    <input type="email" name="mail_from_address" value="{{ $smtp['from_address'] }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <input type="email" name="mail_from_address" value="{{ old('mail_from_address', $smtp['from_address']) }}" required data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
-                <input type="hidden" name="mail_encryption" value="{{ $smtp['encryption'] ?? 'tls' }}">
+                <div>
+                    <label class="block text-xs font-medium text-slate-700 mb-1">From Name</label>
+                    <input type="text" name="mail_from_name" value="{{ old('mail_from_name', $smtp['from_name'] ?? $branding['company_name']) }}" data-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                </div>
             </div>
-            <div class="flex justify-end pt-2">
-                <button type="submit" class="px-5 py-2 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800">
-                    Update SMTP
+
+            {{-- Live Test Email Verification Box --}}
+            <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div>
+                    <div class="text-xs font-semibold text-slate-900">Send Test Email Before Saving</div>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Enter an email address to verify delivery. Saving is enabled once the test email succeeds.</p>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2.5">
+                    <input id="settings-test-email" type="email" value="{{ auth()->user()?->email }}" placeholder="you@company.com" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+                    <button id="settings-send-test-btn" type="button" class="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">
+                        Send Test Email
+                    </button>
+                </div>
+                <div id="settings-smtp-test-status" class="hidden text-xs rounded-md px-3 py-2 border"></div>
+            </div>
+
+            <div class="flex justify-end pt-2 border-t border-slate-200">
+                <button id="settings-save-smtp-btn" type="submit" disabled class="px-5 py-2 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed">
+                    Save SMTP Credentials
                 </button>
             </div>
         </form>
+
+        <script>
+        (function () {
+            const form = document.getElementById('settings-smtp-form');
+            const testEmailInput = document.getElementById('settings-test-email');
+            const testBtn = document.getElementById('settings-send-test-btn');
+            const saveBtn = document.getElementById('settings-save-smtp-btn');
+            const statusBox = document.getElementById('settings-smtp-test-status');
+            const testEndpoint = @json(route('admin.settings.smtp.test'));
+
+            function setStatus(type, message) {
+                statusBox.classList.remove('hidden', 'border-emerald-200', 'bg-emerald-50', 'text-emerald-800', 'border-red-200', 'bg-red-50', 'text-red-800', 'border-amber-200', 'bg-amber-50', 'text-amber-800');
+                if (type === 'success') {
+                    statusBox.classList.add('border-emerald-200', 'bg-emerald-50', 'text-emerald-800');
+                } else if (type === 'error') {
+                    statusBox.classList.add('border-red-200', 'bg-red-50', 'text-red-800');
+                } else {
+                    statusBox.classList.add('border-amber-200', 'bg-amber-50', 'text-amber-800');
+                }
+                statusBox.textContent = message;
+            }
+
+            form.querySelectorAll('[data-smtp-field]').forEach(function (el) {
+                el.addEventListener('input', function () {
+                    if (!saveBtn.disabled) {
+                        saveBtn.disabled = true;
+                        setStatus('warn', 'SMTP fields changed. Please send a new test email before saving.');
+                    }
+                });
+                el.addEventListener('change', function () {
+                    if (!saveBtn.disabled) {
+                        saveBtn.disabled = true;
+                        setStatus('warn', 'SMTP fields changed. Please send a new test email before saving.');
+                    }
+                });
+            });
+
+            testBtn.addEventListener('click', async function () {
+                const testEmail = testEmailInput.value.trim();
+                if (!testEmail) {
+                    setStatus('error', 'Please enter a recipient email address to send the test email.');
+                    testEmailInput.focus();
+                    return;
+                }
+
+                const fd = new FormData(form);
+                fd.set('test_email', testEmail);
+
+                testBtn.disabled = true;
+                testBtn.textContent = 'Sending...';
+                saveBtn.disabled = true;
+
+                try {
+                    const res = await fetch(testEndpoint, {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                        body: fd
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.ok) {
+                        saveBtn.disabled = false;
+                        setStatus('success', data.message || 'Test email delivered. You can now save.');
+                    } else {
+                        const errMsg = data.message || (data.errors ? Object.values(data.errors).flat().join(' ') : 'SMTP test failed.');
+                        setStatus('error', errMsg);
+                    }
+                } catch (err) {
+                    setStatus('error', 'Network error while testing SMTP credentials.');
+                } finally {
+                    testBtn.disabled = false;
+                    testBtn.textContent = 'Send Test Email';
+                }
+            });
+        })();
+        </script>
     @elseif($activeTab === 'redis')
         {{-- Optional Redis Settings --}}
         <form method="POST" action="{{ route('admin.settings.redis') }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-4">

@@ -42,6 +42,7 @@ type WorkspaceView =
 interface UiState {
   view: WorkspaceView;
   settingsTab: 'appearance' | 'firebase' | 'smtp' | 'redis';
+  isLoggedIn: boolean;
   installerStep: 1 | 2 | 3 | 4 | 5 | 6;
   editingJobId: number | null;
   editingRoleId: number | null;
@@ -61,6 +62,9 @@ interface UiState {
   otpSentCode: string | null;
   otpVerified: boolean;
   otpMessage: string;
+  // SMTP test verification gates
+  settingsSmtpTested: boolean;
+  installSmtpTested: boolean;
 }
 
 let appData: AppData = loadAppData();
@@ -68,6 +72,7 @@ let appData: AppData = loadAppData();
 const ui: UiState = {
   view: 'dashboard',
   settingsTab: 'appearance',
+  isLoggedIn: true,
   installerStep: 1,
   editingJobId: null,
   editingRoleId: null,
@@ -86,6 +91,8 @@ const ui: UiState = {
   otpSentCode: null,
   otpVerified: false,
   otpMessage: '',
+  settingsSmtpTested: false,
+  installSmtpTested: false,
 };
 
 let toastTimer: number | null = null;
@@ -246,7 +253,7 @@ function renderNavigationShell(): string {
   if (isHorizontal) {
     const topLink = (view: WorkspaceView, label: string, perm?: string): string => {
       if (perm && !hasPermission(appData, perm)) return '';
-      const active = isNavActive(view) && !(view === 'settings' && ui.settingsTab === 'appearance');
+      const active = isNavActive(view);
       return `<button type="button" data-nav="${view}" class="text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
         active ? 'text-white underline underline-offset-8' : 'text-white/75 hover:text-white'
       }">${esc(label)}</button>`;
@@ -264,15 +271,6 @@ function renderNavigationShell(): string {
             ${topLink('applications', 'Applications', 'applications.view')}
             ${topLink('roles', 'Roles', 'roles.view')}
             ${topLink('settings', 'Settings', 'settings.view')}
-            ${
-              isSuperAdmin()
-                ? `<button type="button" data-open-settings-tab="appearance" class="text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    ui.view === 'settings' && ui.settingsTab === 'appearance'
-                      ? 'text-white underline underline-offset-8'
-                      : 'text-white/75 hover:text-white'
-                  }">Appearance</button>`
-                : ''
-            }
             ${topLink('careers', 'Careers')}
             ${topLink('login_preview', 'Login Style')}
             ${topLink('installer', '6-Step Setup')}
@@ -329,19 +327,6 @@ function renderNavigationShell(): string {
             ${navBtn('applications', 'Applications', 'Apps', 'applications.view')}
             ${navBtn('roles', 'Roles & Permissions', 'RBAC', 'roles.view')}
             ${navBtn('settings', 'Settings', 'Config', 'settings.view')}
-            ${
-              isSuperAdmin() && !isCompact
-                ? `<button type="button" data-open-settings-tab="appearance" class="w-full text-left pl-7 pr-3 py-1.5 text-xs rounded-md font-medium transition-colors whitespace-nowrap truncate ${
-                    ui.view === 'settings' && ui.settingsTab === 'appearance'
-                      ? isDark
-                        ? 'bg-white/15 text-white'
-                        : `${theme.accentSoft} border`
-                      : isDark
-                        ? 'text-white/65 hover:bg-white/10 hover:text-white'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
-                  }">Appearance</button>`
-                : ''
-            }
           </nav>
         </div>
 
@@ -376,9 +361,14 @@ function renderNavigationShell(): string {
         ${
           isCompact
             ? ''
-            : `<div class="text-xs ${isDark ? 'text-white/75' : 'text-slate-600'} pt-1">
-                <div class="font-medium ${isDark ? 'text-white' : 'text-slate-900'} truncate">${esc(appData.settings.superAdmin.name)}</div>
-                <div class="opacity-75 truncate">${esc(appData.settings.superAdmin.email)}</div>
+            : `<div class="text-xs ${isDark ? 'text-white/75' : 'text-slate-600'} pt-1 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-medium ${isDark ? 'text-white' : 'text-slate-900'} truncate">${esc(appData.settings.superAdmin.name)}</div>
+                  <div class="opacity-75 truncate">${ui.isLoggedIn ? 'Signed In' : 'Logged Out'}</div>
+                </div>
+                <button type="button" data-action="toggle-auth" class="px-2 py-1 text-[11px] rounded border ${
+                  isDark ? 'border-white/20 text-white hover:bg-white/10' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                } shrink-0">${ui.isLoggedIn ? 'Sign Out' : 'Sign In'}</button>
               </div>`
         }
       </div>
@@ -1232,42 +1222,77 @@ function renderSettingsView(): string {
     `;
   } else if (ui.settingsTab === 'smtp') {
     tabContent = `
-      <form id="infra-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+      <form id="settings-smtp-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
         <div class="border-b border-slate-200 pb-4">
           <h2 class="font-display text-base font-semibold text-slate-900">SMTP Mail Settings</h2>
-          <p class="text-xs text-slate-500 mt-0.5">Values written to Laravel <code>.env</code> via <code>EnvWriterService</code>.</p>
+          <p class="text-xs text-slate-500 mt-0.5">Send a test email to verify your SMTP credentials before saving them to Laravel <code>.env</code>.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="md:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host</label>
+            <input type="text" name="host" value="${esc(smtp.host)}" ${!canManage ? 'readonly' : ''} data-settings-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Port</label>
+            <input type="number" name="port" value="${smtp.port}" ${!canManage ? 'readonly' : ''} data-settings-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
+          </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host &amp; Port</label>
-            <div class="flex gap-2">
-              <input type="text" name="smtpHost" value="${esc(smtp.host)}" ${!canManage ? 'readonly' : ''} class="flex-1 px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              <input type="number" name="smtpPort" value="${smtp.port}" ${!canManage ? 'readonly' : ''} class="w-24 px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
-            </div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Username</label>
+            <input type="text" name="username" value="${esc(smtp.username)}" ${!canManage ? 'readonly' : ''} data-settings-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP From Email</label>
-            <input type="email" name="smtpFrom" value="${esc(smtp.fromAddress)}" ${!canManage ? 'readonly' : ''} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Password</label>
+            <input type="password" name="password" placeholder="Leave blank to keep existing password" ${!canManage ? 'readonly' : ''} data-settings-smtp-field class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
         </div>
-        <input type="hidden" name="redisEnabled" value="${redis.enabled ? '1' : ''}" />
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">Encryption</label>
+            <select name="encryption" ${!canManage ? 'disabled' : ''} data-settings-smtp-field class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+              <option value="tls" ${smtp.encryption === 'tls' ? 'selected' : ''}>TLS (STARTTLS)</option>
+              <option value="ssl" ${smtp.encryption === 'ssl' ? 'selected' : ''}>SSL (SMTPS)</option>
+              <option value="none" ${smtp.encryption === 'none' ? 'selected' : ''}>None</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">From Address</label>
+            <input type="email" name="fromAddress" value="${esc(smtp.fromAddress)}" ${!canManage ? 'readonly' : ''} data-settings-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">From Name</label>
+            <input type="text" name="fromName" value="${esc(smtp.fromName)}" ${!canManage ? 'readonly' : ''} data-settings-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+          </div>
+        </div>
         ${
           canManage
-            ? `<div class="flex justify-end pt-2"><button type="submit" class="px-5 py-2 bg-slate-900 text-white text-sm font-medium rounded-md hover:bg-slate-800">Update SMTP Settings</button></div>`
+            ? `<div class="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div>
+                  <h3 class="text-xs font-semibold text-slate-900">Verify SMTP With a Test Email</h3>
+                  <p class="text-xs text-slate-500 mt-0.5">Enter an email address to send a test message. Saving is enabled once the test succeeds.</p>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2.5">
+                  <input type="email" id="preview-settings-test-email" value="${esc(appData.settings.superAdmin.email)}" placeholder="you@company.com" class="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-md text-sm" />
+                  <button type="button" data-action="test-settings-smtp" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md whitespace-nowrap">Send Test Email</button>
+                </div>
+                <div id="preview-settings-smtp-status" class="hidden rounded-md px-3 py-2 text-xs border"></div>
+              </div>
+              <div class="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                <p id="preview-settings-smtp-hint" class="text-xs text-slate-500">Send a successful test email to unlock saving.</p>
+                <button type="submit" id="preview-settings-smtp-save" ${ui.settingsSmtpTested ? '' : 'disabled'} class="px-5 py-2 ${theme.accentBg} text-white text-sm font-medium rounded-md disabled:opacity-45 disabled:cursor-not-allowed">Save SMTP Credentials</button>
+              </div>`
             : ''
         }
       </form>
     `;
   } else if (ui.settingsTab === 'redis') {
     tabContent = `
-      <form id="infra-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+      <form id="redis-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
         <div class="border-b border-slate-200 pb-4">
           <h2 class="font-display text-base font-semibold text-slate-900">Optional Redis Cache &amp; Session Driver</h2>
           <p class="text-xs text-slate-500 mt-0.5">Can be enabled or disabled anytime; reverts cleanly to MySQL database sessions.</p>
         </div>
-        <input type="hidden" name="smtpHost" value="${esc(smtp.host)}" />
-        <input type="hidden" name="smtpPort" value="${smtp.port}" />
-        <input type="hidden" name="smtpFrom" value="${esc(smtp.fromAddress)}" />
         <label class="flex items-center gap-2.5 text-sm text-slate-800">
           <input type="checkbox" name="redisEnabled" ${redis.enabled ? 'checked' : ''} ${!canManage ? 'disabled' : ''} class="rounded border-slate-300" />
           Enable Redis (${esc(redis.host)}:${redis.port})
@@ -1521,49 +1546,60 @@ function renderInstallerView(): string {
   } else if (step === 4) {
     body = `
       <h2 class="font-display text-lg font-semibold text-slate-900">Step 4: SMTP Mail Credentials</h2>
-      <p class="text-sm text-slate-500 mt-1 mb-5">Configure outbound SMTP used to send interview schedules and candidate workflow updates.</p>
+      <p class="text-sm text-slate-500 mt-1 mb-5">Configure outbound SMTP and send a test email before saving credentials.</p>
       <form id="installer-step4-form" class="space-y-4">
         <div class="grid grid-cols-3 gap-4">
           <div class="col-span-2">
             <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Host</label>
-            <input type="text" name="host" value="${esc(smtp.host)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <input type="text" name="host" value="${esc(smtp.host)}" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">Port</label>
-            <input type="number" name="port" value="${smtp.port}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
+            <input type="number" name="port" value="${smtp.port}" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono" />
           </div>
         </div>
         <div class="grid grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Username</label>
-            <input type="text" name="username" value="${esc(smtp.username)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <input type="text" name="username" value="${esc(smtp.username)}" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">SMTP Password</label>
-            <input type="password" name="password" value="••••••••" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <input type="password" name="password" value="••••••••" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
         </div>
         <div class="grid grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">Encryption</label>
-            <select name="encryption" class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
-              <option value="tls" ${smtp.encryption === 'tls' ? 'selected' : ''}>TLS</option>
-              <option value="ssl" ${smtp.encryption === 'ssl' ? 'selected' : ''}>SSL</option>
+            <select name="encryption" data-install-smtp-field class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+              <option value="tls" ${smtp.encryption === 'tls' ? 'selected' : ''}>TLS (STARTTLS)</option>
+              <option value="ssl" ${smtp.encryption === 'ssl' ? 'selected' : ''}>SSL (SMTPS)</option>
               <option value="none" ${smtp.encryption === 'none' ? 'selected' : ''}>None</option>
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">From Address</label>
-            <input type="email" name="fromAddress" value="${esc(smtp.fromAddress)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <input type="email" name="fromAddress" value="${esc(smtp.fromAddress)}" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">From Name</label>
-            <input type="text" name="fromName" value="${esc(smtp.fromName)}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
+            <input type="text" name="fromName" value="${esc(smtp.fromName)}" data-install-smtp-field required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
           </div>
+        </div>
+        <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div>
+            <h3 class="text-xs font-semibold text-slate-900">Verify SMTP With a Test Email</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Enter an email address to send a test message. You can save and continue once the test succeeds.</p>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <input type="email" id="preview-install-test-email" value="${esc(appData.settings.superAdmin.email)}" placeholder="you@company.com" class="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-md text-sm" />
+            <button type="button" data-action="test-install-smtp" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md whitespace-nowrap">Send Test Email</button>
+          </div>
+          <div id="preview-install-smtp-status" class="hidden rounded-md px-3 py-2 text-xs border"></div>
         </div>
         <div class="flex items-center justify-between pt-4 border-t border-slate-200">
           <button type="button" data-installer-goto="3" class="text-sm text-slate-600 hover:text-slate-900">Back</button>
-          <button type="submit" class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md">Verify SMTP &amp; Continue</button>
+          <button type="submit" id="preview-install-smtp-save" ${ui.installSmtpTested ? '' : 'disabled'} class="px-5 py-2.5 ${theme.accentBg} text-white text-sm font-medium rounded-md disabled:opacity-45 disabled:cursor-not-allowed">Save SMTP &amp; Continue</button>
         </div>
       </form>
     `;
@@ -1855,6 +1891,15 @@ function renderLoginPreviewView(): string {
         </div>
       </div>
 
+      ${
+        ui.isLoggedIn
+          ? `<div class="px-4 py-3 border border-blue-200 bg-blue-50 text-blue-900 text-xs rounded-md flex flex-wrap items-center justify-between gap-3">
+              <span><strong>Auth Redirect Active:</strong> Logged-in users visiting <code>/login</code> in Laravel are automatically redirected to <code>/admin/dashboard</code>. Previewing style below for Super Admin customization.</span>
+              <button type="button" data-action="toggle-auth" class="px-2.5 py-1 bg-white border border-blue-300 text-blue-800 rounded font-medium hover:bg-blue-100 whitespace-nowrap">Preview as Guest</button>
+            </div>`
+          : ''
+      }
+
       ${previewFrame}
     </div>
   `;
@@ -1862,6 +1907,7 @@ function renderLoginPreviewView(): string {
 
 function renderPublicPortalBar(): string {
   const brand = getCompanyName();
+  const theme = getActiveTheme();
   return `
     <div class="bg-white border border-slate-200 rounded-lg px-6 h-16 flex items-center justify-between gap-6">
       <button type="button" data-nav="careers" class="font-display text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
@@ -1871,9 +1917,11 @@ function renderPublicPortalBar(): string {
         <button type="button" data-nav="careers" class="hover:text-slate-900 whitespace-nowrap ${ui.view === 'careers' ? 'text-slate-900 font-semibold' : ''}">Open Positions</button>
         <button type="button" data-nav="careers_track" class="hover:text-slate-900 whitespace-nowrap ${ui.view === 'careers_track' ? 'text-slate-900 font-semibold' : ''}">Track Application</button>
       </div>
-      <button type="button" data-nav="login_preview" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">
-        Login
-      </button>
+      ${
+        ui.isLoggedIn
+          ? `<button type="button" data-nav="dashboard" class="px-4 py-2 text-xs font-medium ${theme.accentBg} text-white rounded-md whitespace-nowrap shrink-0">Dashboard</button>`
+          : `<button type="button" data-nav="login_preview" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">Login</button>`
+      }
     </div>
   `;
 }
@@ -2580,6 +2628,62 @@ document.addEventListener('click', (event) => {
     } else if (action === 'clear-track') {
       ui.trackingCode = '';
       render();
+    } else if (action === 'toggle-auth') {
+      ui.isLoggedIn = !ui.isLoggedIn;
+      showToast(
+        ui.isLoggedIn
+          ? 'Signed in — home page now shows Dashboard and /login redirects to Dashboard.'
+          : 'Signed out — home page now shows Login button.',
+        'info'
+      );
+    } else if (action === 'test-settings-smtp' || action === 'test-install-smtp') {
+      const isInstall = action === 'test-install-smtp';
+      const form = document.getElementById(isInstall ? 'installer-step4-form' : 'settings-smtp-form') as HTMLFormElement | null;
+      const emailInput = document.getElementById(isInstall ? 'preview-install-test-email' : 'preview-settings-test-email') as HTMLInputElement | null;
+      const statusBox = document.getElementById(isInstall ? 'preview-install-smtp-status' : 'preview-settings-smtp-status');
+      const saveBtn = document.getElementById(isInstall ? 'preview-install-smtp-save' : 'preview-settings-smtp-save') as HTMLButtonElement | null;
+      const hintEl = document.getElementById('preview-settings-smtp-hint');
+
+      const showSmtpStatus = (ok: boolean, msg: string): void => {
+        if (!statusBox) return;
+        statusBox.textContent = msg;
+        statusBox.className = ok
+          ? 'rounded-md px-3 py-2 text-xs border bg-emerald-50 border-emerald-200 text-emerald-800'
+          : 'rounded-md px-3 py-2 text-xs border bg-red-50 border-red-200 text-red-700';
+      };
+
+      if (!form) return;
+      const fd = new FormData(form);
+      const host = String(fd.get('host') ?? '').trim();
+      const port = Number(fd.get('port') ?? 0);
+      const username = String(fd.get('username') ?? '').trim();
+      const fromAddress = String(fd.get('fromAddress') ?? '').trim();
+      const testEmail = (emailInput?.value ?? '').trim();
+
+      if (!host || !port || !username || !fromAddress) {
+        if (isInstall) ui.installSmtpTested = false;
+        else ui.settingsSmtpTested = false;
+        if (saveBtn) saveBtn.disabled = true;
+        showSmtpStatus(false, 'Please complete SMTP host, port, username, and from address before testing.');
+        return;
+      }
+
+      if (!testEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(testEmail)) {
+        if (isInstall) ui.installSmtpTested = false;
+        else ui.settingsSmtpTested = false;
+        if (saveBtn) saveBtn.disabled = true;
+        showSmtpStatus(false, 'Please enter a valid recipient email address to send the test email.');
+        emailInput?.focus();
+        return;
+      }
+
+      if (isInstall) ui.installSmtpTested = true;
+      else ui.settingsSmtpTested = true;
+      if (saveBtn) saveBtn.disabled = false;
+      if (!isInstall && hintEl) {
+        hintEl.textContent = 'Test email verified. You can now save your SMTP credentials.';
+      }
+      showSmtpStatus(true, `Test email sent to ${testEmail} via ${host}:${port}. You may now save your SMTP credentials.`);
     } else if (action === 'reset-demo') {
       appData = createInitialData();
       saveAppData(appData);
@@ -2603,6 +2707,30 @@ document.addEventListener('change', (event) => {
   } else if (target.id === 'app-status-filter') {
     ui.appStatusFilter = (target as HTMLSelectElement).value;
     render();
+  } else if (target.hasAttribute('data-settings-smtp-field')) {
+    if (ui.settingsSmtpTested) {
+      ui.settingsSmtpTested = false;
+      const saveBtn = document.getElementById('preview-settings-smtp-save') as HTMLButtonElement | null;
+      const statusBox = document.getElementById('preview-settings-smtp-status');
+      const hintEl = document.getElementById('preview-settings-smtp-hint');
+      if (saveBtn) saveBtn.disabled = true;
+      if (hintEl) hintEl.textContent = 'Send a successful test email to unlock saving.';
+      if (statusBox) {
+        statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
+        statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
+      }
+    }
+  } else if (target.hasAttribute('data-install-smtp-field')) {
+    if (ui.installSmtpTested) {
+      ui.installSmtpTested = false;
+      const saveBtn = document.getElementById('preview-install-smtp-save') as HTMLButtonElement | null;
+      const statusBox = document.getElementById('preview-install-smtp-status');
+      if (saveBtn) saveBtn.disabled = true;
+      if (statusBox) {
+        statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
+        statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
+      }
+    }
   }
 });
 
@@ -2628,6 +2756,26 @@ document.addEventListener('input', (event) => {
     const restored = document.getElementById('source-search-input') as HTMLInputElement | null;
     restored?.focus();
     restored?.setSelectionRange(ui.sourceSearch.length, ui.sourceSearch.length);
+  } else if (target.hasAttribute('data-settings-smtp-field') && ui.settingsSmtpTested) {
+    ui.settingsSmtpTested = false;
+    const saveBtn = document.getElementById('preview-settings-smtp-save') as HTMLButtonElement | null;
+    const statusBox = document.getElementById('preview-settings-smtp-status');
+    const hintEl = document.getElementById('preview-settings-smtp-hint');
+    if (saveBtn) saveBtn.disabled = true;
+    if (hintEl) hintEl.textContent = 'Send a successful test email to unlock saving.';
+    if (statusBox) {
+      statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
+      statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
+    }
+  } else if (target.hasAttribute('data-install-smtp-field') && ui.installSmtpTested) {
+    ui.installSmtpTested = false;
+    const saveBtn = document.getElementById('preview-install-smtp-save') as HTMLButtonElement | null;
+    const statusBox = document.getElementById('preview-install-smtp-status');
+    if (saveBtn) saveBtn.disabled = true;
+    if (statusBox) {
+      statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
+      statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
+    }
   }
 });
 
@@ -2829,14 +2977,30 @@ document.addEventListener('submit', (event) => {
     return;
   }
 
-  if (form.id === 'infra-settings-form') {
-    appData.settings.companyName = String(fd.get('companyName') ?? '').trim() || appData.settings.companyName;
-    appData.settings.smtp.host = String(fd.get('smtpHost') ?? '').trim();
-    appData.settings.smtp.port = Number(fd.get('smtpPort') ?? 587);
-    appData.settings.smtp.fromAddress = String(fd.get('smtpFrom') ?? '').trim();
+  if (form.id === 'settings-smtp-form') {
+    if (!ui.settingsSmtpTested) {
+      showToast('Please send a successful test email before saving SMTP credentials.', 'error');
+      return;
+    }
+    appData.settings.smtp = {
+      host: String(fd.get('host') ?? '').trim(),
+      port: Number(fd.get('port') ?? 587),
+      username: String(fd.get('username') ?? '').trim(),
+      encryption: String(fd.get('encryption') ?? 'tls') as 'tls' | 'ssl' | 'none',
+      fromAddress: String(fd.get('fromAddress') ?? '').trim(),
+      fromName: String(fd.get('fromName') ?? '').trim(),
+      verified: true,
+    };
+    ui.settingsSmtpTested = false;
+    saveAppData(appData);
+    showToast('SMTP credentials verified and saved.');
+    return;
+  }
+
+  if (form.id === 'redis-settings-form') {
     appData.settings.redis.enabled = fd.get('redisEnabled') !== null;
     saveAppData(appData);
-    showToast('Company, SMTP, and Redis settings saved.');
+    showToast('Redis settings updated.');
     return;
   }
 
@@ -2868,6 +3032,10 @@ document.addEventListener('submit', (event) => {
   }
 
   if (form.id === 'installer-step4-form') {
+    if (!ui.installSmtpTested) {
+      showToast('Please send a successful test email before saving SMTP credentials.', 'error');
+      return;
+    }
     appData.settings.smtp = {
       host: String(fd.get('host') ?? '').trim(),
       port: Number(fd.get('port') ?? 587),
@@ -2877,9 +3045,10 @@ document.addEventListener('submit', (event) => {
       fromName: String(fd.get('fromName') ?? '').trim(),
       verified: true,
     };
+    ui.installSmtpTested = false;
     saveAppData(appData);
     ui.installerStep = 5;
-    showToast('SMTP handshake verified and credentials saved.');
+    showToast('SMTP test verified and credentials saved.');
     return;
   }
 

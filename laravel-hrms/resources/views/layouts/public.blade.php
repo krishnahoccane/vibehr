@@ -18,8 +18,8 @@
     <header class="bg-white border-b border-slate-200">
         <div class="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
             <a href="{{ route('careers.index') }}" class="font-display text-lg font-bold text-slate-900 whitespace-nowrap shrink-0 flex items-center gap-2.5">
-                @if(!empty($branding['company_logo']))
-                    <img src="{{ asset('storage/' . $branding['company_logo']) }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-cover">
+                @if(!empty($branding['company_logo_url']))
+                    <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-7 w-7 rounded object-contain">
                 @endif
                 <span>{{ $branding['company_name'] }}</span>
             </a>
@@ -27,9 +27,15 @@
                 <a href="{{ route('careers.index') }}" class="hover:text-slate-900 whitespace-nowrap">Open Positions</a>
                 <a href="{{ route('careers.track.form') }}" class="hover:text-slate-900 whitespace-nowrap">Track Application</a>
             </nav>
-            <a href="{{ route('login') }}" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">
-                Login
-            </a>
+            @auth
+                <a href="{{ route('admin.dashboard') }}" class="px-4 py-2 text-xs font-medium hrms-accent-bg text-white rounded-md hover:opacity-95 whitespace-nowrap shrink-0">
+                    Dashboard
+                </a>
+            @else
+                <a href="{{ route('login') }}" class="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0">
+                    Login
+                </a>
+            @endauth
         </div>
     </header>
 

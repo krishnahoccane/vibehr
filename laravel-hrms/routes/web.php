@@ -23,6 +23,7 @@ Route::prefix('install')->name('install.')->middleware('not.installed')->group(f
     Route::post('/redis', [InstallController::class, 'saveRedis'])->name('step3.save');
     Route::post('/redis/skip', [InstallController::class, 'skipRedis'])->name('step3.skip');
     Route::get('/smtp', [InstallController::class, 'step4'])->name('step4');
+    Route::post('/smtp/test', [InstallController::class, 'testSmtp'])->name('step4.test');
     Route::post('/smtp', [InstallController::class, 'saveSmtp'])->name('step4.save');
     Route::get('/admin', [InstallController::class, 'step5'])->name('step5');
     Route::post('/admin', [InstallController::class, 'createSuperAdmin'])->name('step5.save');
@@ -32,9 +33,12 @@ Route::prefix('install')->name('install.')->middleware('not.installed')->group(f
 
 /*
 |--------------------------------------------------------------------------
-| 2. Public Careers Portal & Real-Time Candidate Application Tracker
+| 2. Public Brand Asset Delivery & Public Careers Portal
 |--------------------------------------------------------------------------
 */
+// Streams uploaded company logo directly from storage/app/public (works on Hostinger/cPanel without symlinks)
+Route::get('/brand/logo', [SettingsController::class, 'logo'])->name('brand.logo');
+
 Route::middleware('installed')->group(function () {
     Route::get('/', [CareerPortalController::class, 'index'])->name('careers.index');
     Route::get('/careers', [CareerPortalController::class, 'index']);
@@ -45,9 +49,11 @@ Route::middleware('installed')->group(function () {
     Route::get('/careers/track/{trackingCode}/status.json', [CareerPortalController::class, 'trackStatusJson'])
         ->name('careers.track.json');
 
-    // Admin Authentication
-    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AuthController::class, 'login'])->name('login.submit');
+    // Admin Authentication (authenticated users are redirected straight to dashboard)
+    Route::middleware('guest')->group(function () {
+        Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+        Route::post('/login', [AuthController::class, 'login'])->name('login.submit');
+    });
     Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
     /*
@@ -104,6 +110,9 @@ Route::middleware('installed')->group(function () {
         Route::post('/settings/firebase', [SettingsController::class, 'updateFirebase'])
             ->middleware('permission:settings.manage')
             ->name('settings.firebase');
+        Route::post('/settings/smtp/test', [SettingsController::class, 'testSmtp'])
+            ->middleware('permission:settings.manage')
+            ->name('settings.smtp.test');
         Route::post('/settings/smtp', [SettingsController::class, 'updateSmtp'])
             ->middleware('permission:settings.manage')
             ->name('settings.smtp');

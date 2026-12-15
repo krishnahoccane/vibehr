@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\EnvWriterService;
+use App\Services\SmtpTesterService;
 use Database\Seeders\RolesAndPermissionsSeeder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -16,13 +18,14 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 use PDO;
 use Predis\Client as PredisClient;
-use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 use Throwable;
 
 class InstallController extends Controller
 {
-    public function __construct(private readonly EnvWriterService $envWriter)
-    {
+    public function __construct(
+        private readonly EnvWriterService $envWriter,
+        private readonly SmtpTesterService $smtpTester
+    ) {
     }
 
     /**
@@ -182,6 +185,38 @@ class InstallController extends Controller
         return view('install.step4-smtp');
     }
 
+    public function testSmtp(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'mail_host' => ['required', 'string', 'max:160'],
+            'mail_port' => ['required', 'integer', 'between:1,65535'],
+            'mail_username' => ['required', 'string', 'max:160'],
+            'mail_password' => ['required', 'string', 'max:255'],
+            'mail_encryption' => ['required', 'in:tls,ssl,none'],
+            'mail_from_address' => ['required', 'email', 'max:160'],
+            'mail_from_name' => ['required', 'string', 'max:120'],
+            'test_email' => ['required', 'email', 'max:160'],
+        ]);
+
+        try {
+            $this->smtpTester->sendTestEmail($data, $data['test_email'], $data['mail_from_name'] ?: 'Company HRMS');
+            $signature = $this->smtpTester->signature($data);
+            $request->session()->put('install_smtp_verified_signature', $signature);
+
+            return response()->json([
+                'ok' => true,
+                'message' => 'Test email sent successfully to ' . $data['test_email'] . '. You can now save these SMTP credentials.',
+            ]);
+        } catch (Throwable $e) {
+            $request->session()->forget('install_smtp_verified_signature');
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'SMTP test email failed: ' . $e->getMessage(),
+            ], 422);
+        }
+    }
+
     public function saveSmtp(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -194,16 +229,12 @@ class InstallController extends Controller
             'mail_from_name' => ['required', 'string', 'max:120'],
         ]);
 
-        try {
-            $useTls = $data['mail_encryption'] === 'ssl';
-            $transport = new EsmtpTransport($data['mail_host'], (int) $data['mail_port'], $useTls);
-            $transport->setUsername($data['mail_username']);
-            $transport->setPassword($data['mail_password']);
-            $transport->start();
-            $transport->stop();
-        } catch (Throwable $e) {
+        $expectedSig = $this->smtpTester->signature($data);
+        $verifiedSig = (string) $request->session()->get('install_smtp_verified_signature', '');
+
+        if (! hash_equals($expectedSig, $verifiedSig)) {
             return back()->withInput()->withErrors([
-                'smtp_connection' => 'SMTP handshake failed: ' . $e->getMessage(),
+                'smtp_connection' => 'Please send a successful test email with these exact SMTP credentials before saving.',
             ]);
         }
 
@@ -218,8 +249,10 @@ class InstallController extends Controller
             'MAIL_FROM_NAME' => $data['mail_from_name'],
         ]);
 
+        $request->session()->forget('install_smtp_verified_signature');
+
         return redirect()->route('install.step5')
-            ->with('success', 'SMTP credentials verified and saved.');
+            ->with('success', 'SMTP test email verified and credentials saved.');
     }
 
     /**
@@ -283,7 +316,7 @@ class InstallController extends Controller
             'company_phone' => ['nullable', 'string', 'max:40'],
             'company_website' => ['nullable', 'url', 'max:200'],
             'company_address' => ['nullable', 'string', 'max:240'],
-            'company_logo' => ['nullable', 'image', 'mimes:png,jpg,jpeg,svg,webp', 'max:2048'],
+            'company_logo' => ['nullable', 'file', 'mimes:png,jpg,jpeg,svg,webp', 'max:2048'],
         ]);
 
         \App\Models\Setting::setValue('appearance', 'ui_theme', $data['ui_theme']);

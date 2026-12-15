@@ -23,7 +23,12 @@
         <div class="min-h-screen grid grid-cols-1 lg:grid-cols-2">
             <div class="{{ $theme['panel_dark'] }} text-white p-12 flex flex-col justify-between">
                 <div>
-                    <div class="font-display text-2xl font-bold tracking-tight">{{ $branding['company_name'] }}</div>
+                    <div class="font-display text-2xl font-bold tracking-tight flex items-center gap-3">
+                        @if(!empty($branding['company_logo_url']))
+                            <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-9 w-9 rounded object-contain bg-white/95 p-1">
+                        @endif
+                        <span>{{ $branding['company_name'] }}</span>
+                    </div>
                     <p class="text-white/75 text-sm mt-2 max-w-md">{{ $branding['company_tagline'] }}</p>
                 </div>
                 <div class="space-y-4 max-w-md">
@@ -45,7 +50,12 @@
     @elseif($style === 'editorial-sidebar')
         <div class="min-h-screen grid grid-cols-1 lg:grid-cols-12">
             <div class="lg:col-span-5 bg-white border-r border-slate-200 p-10 flex flex-col justify-between">
-                <div class="font-display text-lg font-bold text-slate-900">{{ $branding['company_name'] }}</div>
+                <div class="font-display text-lg font-bold text-slate-900 flex items-center gap-2.5">
+                    @if(!empty($branding['company_logo_url']))
+                        <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-8 w-8 rounded object-contain">
+                    @endif
+                    <span>{{ $branding['company_name'] }}</span>
+                </div>
                 <div class="max-w-sm w-full mx-auto py-8">
                     <h1 class="font-display text-2xl font-bold text-slate-900">Welcome back</h1>
                     <p class="text-sm text-slate-500 mt-1 mb-6">Sign in to manage hiring workflows and team roles.</p>
@@ -63,7 +73,12 @@
     @elseif($style === 'elevated-banner')
         <div class="min-h-screen flex flex-col">
             <div class="{{ $theme['panel_dark'] }} text-white pt-14 pb-28 px-6 text-center">
-                <div class="font-display text-2xl font-bold">{{ $branding['company_name'] }}</div>
+                <div class="font-display text-2xl font-bold inline-flex items-center justify-center gap-3">
+                    @if(!empty($branding['company_logo_url']))
+                        <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-9 w-9 rounded object-contain bg-white/95 p-1">
+                    @endif
+                    <span>{{ $branding['company_name'] }}</span>
+                </div>
                 <p class="text-sm text-white/75 mt-1">{{ $branding['company_tagline'] }}</p>
             </div>
             <div class="-mt-20 px-6 pb-12 flex-1 flex items-start justify-center">
@@ -78,7 +93,12 @@
         {{-- centered-card --}}
         <div class="min-h-screen flex items-center justify-center p-6">
             <div class="w-full max-w-md bg-white border border-slate-200 rounded-lg p-8">
-                <div class="font-display text-lg font-bold hrms-accent-text">{{ $branding['company_name'] }}</div>
+                <div class="font-display text-lg font-bold hrms-accent-text flex items-center gap-2.5">
+                    @if(!empty($branding['company_logo_url']))
+                        <img src="{{ $branding['company_logo_url'] }}" alt="{{ $branding['company_name'] }}" class="h-8 w-8 rounded object-contain">
+                    @endif
+                    <span>{{ $branding['company_name'] }}</span>
+                </div>
                 <h1 class="font-display text-xl font-bold text-slate-900 mt-2">Sign in to your account</h1>
                 <p class="text-sm text-slate-500 mt-1 mb-6">{{ $branding['company_tagline'] }}</p>
                 @include('auth._form')

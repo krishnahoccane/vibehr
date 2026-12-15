@@ -79,6 +79,12 @@ class Setting extends Model
 
             $storedCompanyName = trim((string) static::getValue('company_name', ''));
             $companyName = $storedCompanyName !== '' ? $storedCompanyName : (string) config('app.name', 'Company HRMS');
+            $logoPath = trim((string) static::getValue('company_logo', ''));
+            $logoUrl = '';
+
+            if ($logoPath !== '' && \Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath)) {
+                $logoUrl = route('brand.logo', ['v' => substr(md5($logoPath), 0, 10)]);
+            }
 
             return [
                 'company_name' => $companyName,
@@ -87,7 +93,8 @@ class Setting extends Model
                 'company_phone' => (string) static::getValue('company_phone', ''),
                 'company_website' => (string) static::getValue('company_website', ''),
                 'company_address' => (string) static::getValue('company_address', ''),
-                'company_logo' => (string) static::getValue('company_logo', ''),
+                'company_logo' => $logoPath,
+                'company_logo_url' => $logoUrl,
                 'ui_theme' => $themeKey,
                 'theme' => $theme,
                 'login_style' => (string) static::getValue('login_style', 'split-brand'),
@@ -103,6 +110,7 @@ class Setting extends Model
                 'company_website' => '',
                 'company_address' => '',
                 'company_logo' => '',
+                'company_logo_url' => '',
                 'ui_theme' => 'slate-cobalt',
                 'theme' => $themes['slate-cobalt'],
                 'login_style' => 'split-brand',
