@@ -1,3 +1,11 @@
+import {
+  HrmsFormRecord,
+  FormEntryRecord,
+  WorkflowActivityRecord,
+  createSeedForms,
+  createSeedFormEntries,
+} from './formsWorkflowData.ts';
+
 export type ApplicationStatusKey = string;
 
 export type WorkflowStageType = 'pipeline' | 'hired' | 'exit';
@@ -274,6 +282,11 @@ export const ALL_PERMISSIONS: PermissionItem[] = [
   { slug: 'applications.approve_offer', module: 'Applications', name: 'Approve Offers & Hire', description: 'Extend offers and mark candidates hired' },
   { slug: 'settings.view', module: 'Settings', name: 'View Settings', description: 'View Firebase OTP, SMTP, and Redis settings' },
   { slug: 'settings.manage', module: 'Settings', name: 'Manage Settings', description: 'Update Firebase OTP, SMTP, and Redis config' },
+  { slug: 'forms.view', module: 'Forms & Automation', name: 'View Forms & Rules', description: 'Inspect HRMS forms, confirmations, notifications, and workflow builders' },
+  { slug: 'forms.manage', module: 'Forms & Automation', name: 'Manage Forms & Rules', description: 'Create and configure forms, post-submission rules, and multi-step workflows' },
+  { slug: 'workflows.inbox', module: 'Workflow Dashboard', name: 'Workflow Inbox & Actions', description: 'Process assigned approval, user input, and linked form workflow tasks' },
+  { slug: 'workflows.status', module: 'Workflow Dashboard', name: 'Workflow Status & Activity', description: 'Monitor entry progress, display columns, and complete activity audit trails' },
+  { slug: 'workflows.reports', module: 'Workflow Dashboard', name: 'Workflow Performance Reports', description: 'Analyze completion rates, approval turnaround, and step bottlenecks' },
 ];
 
 export interface RoleRecord {
@@ -524,12 +537,16 @@ export interface AppData {
   roles: RoleRecord[];
   jobs: JobRecord[];
   applications: ApplicationRecord[];
+  forms: HrmsFormRecord[];
+  formEntries: FormEntryRecord[];
+  workflowActivities: WorkflowActivityRecord[];
   activeRoleSlug: string;
 }
 
 const STORAGE_KEY = 'company_hrms_laravel_state_v3';
 
 export function createInitialData(): AppData {
+  const seedWorkflow = createSeedFormEntries();
   return {
     activeRoleSlug: 'super-admin',
     settings: {
@@ -603,6 +620,7 @@ export function createInitialData(): AppData {
           'jobs.view', 'jobs.create', 'jobs.edit', 'jobs.toggle_status',
           'applications.view', 'applications.update_status', 'applications.schedule_interview', 'applications.approve_offer',
           'settings.view',
+          'forms.view', 'forms.manage', 'workflows.inbox', 'workflows.status', 'workflows.reports',
         ],
       },
       {
@@ -616,6 +634,7 @@ export function createInitialData(): AppData {
           'dashboard.view',
           'jobs.view', 'jobs.create', 'jobs.edit', 'jobs.toggle_status',
           'applications.view', 'applications.update_status', 'applications.schedule_interview',
+          'forms.view', 'workflows.inbox', 'workflows.status',
         ],
       },
       {
@@ -629,6 +648,7 @@ export function createInitialData(): AppData {
           'dashboard.view',
           'jobs.view',
           'applications.view', 'applications.update_status', 'applications.approve_offer',
+          'workflows.inbox', 'workflows.status', 'workflows.reports',
         ],
       },
       {
@@ -638,7 +658,7 @@ export function createInitialData(): AppData {
         description: 'Read-only access to assigned candidate dossiers and interview feedback.',
         isSystem: false,
         usersCount: 8,
-        permissions: ['dashboard.view', 'jobs.view', 'applications.view'],
+        permissions: ['dashboard.view', 'jobs.view', 'applications.view', 'workflows.inbox', 'workflows.status'],
       },
     ],
     jobs: [
@@ -899,6 +919,9 @@ export function createInitialData(): AppData {
         ],
       },
     ],
+    forms: createSeedForms('Your Company'),
+    formEntries: seedWorkflow.entries,
+    workflowActivities: seedWorkflow.activities,
   };
 }
 
@@ -918,6 +941,38 @@ export function loadAppData(): AppData {
       useDefaultWorkflow: job.useDefaultWorkflow ?? true,
       customWorkflow: Array.isArray(job.customWorkflow) ? job.customWorkflow : null,
     }));
+    if (!Array.isArray(parsed.forms) || parsed.forms.length === 0) {
+      parsed.forms = createSeedForms(parsed.settings.companyName || 'Your Company');
+    } else {
+      parsed.forms = parsed.forms.map((f) => ({
+        ...f,
+        incomingWebhooks: Array.isArray(f.incomingWebhooks) ? f.incomingWebhooks : [],
+      }));
+    }
+    if (!Array.isArray(parsed.formEntries) || !Array.isArray(parsed.workflowActivities)) {
+      const seedWf = createSeedFormEntries();
+      parsed.formEntries = Array.isArray(parsed.formEntries) ? parsed.formEntries : seedWf.entries;
+      parsed.workflowActivities = Array.isArray(parsed.workflowActivities) ? parsed.workflowActivities : seedWf.activities;
+    }
+    // Ensure upgraded roles receive workflow permissions seamlessly
+    parsed.roles = parsed.roles.map((r) => {
+      if (r.slug === 'super-admin') {
+        return { ...r, permissions: ALL_PERMISSIONS.map((p) => p.slug) };
+      }
+      if (r.slug === 'hr-manager' && !r.permissions.includes('forms.manage')) {
+        return {
+          ...r,
+          permissions: Array.from(new Set([...r.permissions, 'forms.view', 'forms.manage', 'workflows.inbox', 'workflows.status', 'workflows.reports'])),
+        };
+      }
+      if ((r.slug === 'recruiter' || r.slug === 'hiring-manager') && !r.permissions.includes('workflows.inbox')) {
+        return {
+          ...r,
+          permissions: Array.from(new Set([...r.permissions, 'workflows.inbox', 'workflows.status'])),
+        };
+      }
+      return r;
+    });
     return parsed;
   } catch {
     return createInitialData();

@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\ApplicationStatusHistory;
+use App\Models\HrmsForm;
 use App\Models\JobApplication;
 use App\Models\JobPosting;
 use App\Models\Setting;
 use App\Services\FirebaseOtpService;
+use App\Services\FormWorkflowEngine;
 use App\Services\WorkflowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -223,8 +225,42 @@ class CareerPortalController extends Controller
             return $app;
         });
 
+        // Trigger post-submission Confirmations, Instant Notifications, and Multi-Step Workflow for Job Application Form
+        $confirmationMessage = "Application received. Your tracking ID is {$application->tracking_code}.";
+        try {
+            FormWorkflowEngine::ensureSchemaAndDefaults();
+            $appForm = HrmsForm::where('slug', 'job-application')->first();
+            if ($appForm) {
+                $wfResult = FormWorkflowEngine::submitForm($appForm, [
+                    'full_name' => $application->full_name,
+                    'email' => $application->email,
+                    'mobile_number' => $application->mobile_number,
+                    'job_title' => $job->title,
+                    'department' => $job->department,
+                    'portfolio_url' => $application->portfolio_url,
+                    'cover_letter' => $application->cover_letter ?? '',
+                    'tracking_code' => $application->tracking_code,
+                ], [
+                    'job_posting_id' => $job->id,
+                    'job_application_id' => $application->id,
+                    'submitter_name' => $application->full_name,
+                    'submitter_email' => $application->email,
+                ]);
+
+                $conf = $wfResult['confirmation'] ?? [];
+                if (! empty($conf['message'])) {
+                    $confirmationMessage = $conf['message'];
+                }
+                if (($conf['type'] ?? '') === 'redirect' && ! empty($conf['redirect_url']) && preg_match('#^https?://#i', (string) $conf['redirect_url'])) {
+                    return redirect()->away((string) $conf['redirect_url']);
+                }
+            }
+        } catch (Throwable) {
+            // Do not roll back committed candidate application if workflow automation encounters a transient error.
+        }
+
         return redirect()->route('careers.track', $application->tracking_code)
-            ->with('success', "Application received. Your tracking ID is {$application->tracking_code}.");
+            ->with('success', $confirmationMessage);
     }
 
     public function trackForm(Request $request): View|RedirectResponse

@@ -34,6 +34,13 @@ class RolesAndPermissionsSeeder extends Seeder
             ['module' => 'applications', 'name' => 'Schedule Interviews', 'slug' => 'applications.schedule_interview', 'description' => 'Assign interview slots and interviewers'],
             ['module' => 'applications', 'name' => 'Approve Offers & Hire', 'slug' => 'applications.approve_offer', 'description' => 'Extend job offers and mark candidates hired'],
 
+            // Forms & Workflow Automation
+            ['module' => 'forms', 'name' => 'View Forms & Entries', 'slug' => 'forms.view', 'description' => 'Access HRMS forms, confirmations, notifications, and submissions'],
+            ['module' => 'forms', 'name' => 'Manage Forms & Workflow Rules', 'slug' => 'forms.manage', 'description' => 'Create/edit forms, confirmations, notifications, and workflow steps'],
+            ['module' => 'workflows', 'name' => 'Workflow Inbox & Tasks', 'slug' => 'workflows.inbox', 'description' => 'Act on assigned approval, user input, and form submission steps'],
+            ['module' => 'workflows', 'name' => 'Workflow Status & Activity', 'slug' => 'workflows.status', 'description' => 'Monitor workflow entries, status tables, and activity logs'],
+            ['module' => 'workflows', 'name' => 'Workflow Reports & Analytics', 'slug' => 'workflows.reports', 'description' => 'View workflow turnaround metrics and approval performance reports'],
+
             // Settings
             ['module' => 'settings', 'name' => 'View Settings', 'slug' => 'settings.view', 'description' => 'View Firebase OTP, SMTP, and Redis configuration'],
             ['module' => 'settings', 'name' => 'Manage Settings', 'slug' => 'settings.manage', 'description' => 'Update Firebase OTP, SMTP, Redis, and company details'],
@@ -54,33 +61,36 @@ class RolesAndPermissionsSeeder extends Seeder
             ],
             'hr-manager' => [
                 'name' => 'HR Manager',
-                'description' => 'Manages job postings, hiring workflow approvals, offers, and HR analytics.',
+                'description' => 'Manages job postings, forms, hiring workflow approvals, offers, and HR analytics.',
                 'is_system' => true,
                 'permissions' => [
                     'dashboard.view', 'roles.view',
                     'jobs.view', 'jobs.create', 'jobs.edit', 'jobs.toggle_status',
                     'applications.view', 'applications.update_status', 'applications.schedule_interview', 'applications.approve_offer',
+                    'forms.view', 'forms.manage', 'workflows.inbox', 'workflows.status', 'workflows.reports',
                     'settings.view',
                 ],
             ],
             'recruiter' => [
                 'name' => 'Talent Recruiter',
-                'description' => 'Publishes jobs, screens candidates, and coordinates interview schedules.',
+                'description' => 'Publishes jobs, screens candidates, and acts on recruitment workflow tasks.',
                 'is_system' => false,
                 'permissions' => [
                     'dashboard.view',
                     'jobs.view', 'jobs.create', 'jobs.edit', 'jobs.toggle_status',
                     'applications.view', 'applications.update_status', 'applications.schedule_interview',
+                    'forms.view', 'workflows.inbox', 'workflows.status',
                 ],
             ],
             'hiring-manager' => [
                 'name' => 'Hiring Manager',
-                'description' => 'Reviews shortlisted applicants, conducts technical interviews, and approves offers.',
+                'description' => 'Reviews shortlisted applicants, conducts interviews, and approves workflow tasks.',
                 'is_system' => false,
                 'permissions' => [
                     'dashboard.view',
                     'jobs.view',
                     'applications.view', 'applications.update_status', 'applications.approve_offer',
+                    'forms.view', 'workflows.inbox', 'workflows.status',
                 ],
             ],
             'interviewer' => [
@@ -91,6 +101,7 @@ class RolesAndPermissionsSeeder extends Seeder
                     'dashboard.view',
                     'jobs.view',
                     'applications.view',
+                    'workflows.inbox',
                 ],
             ],
         ];

@@ -4,10 +4,13 @@ use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CareerPortalController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FormController;
+use App\Http\Controllers\IncomingWebhookController;
 use App\Http\Controllers\InstallController;
 use App\Http\Controllers\JobController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\WorkflowDashboardController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -33,10 +36,9 @@ Route::prefix('install')->name('install.')->middleware('not.installed')->group(f
 
 /*
 |--------------------------------------------------------------------------
-| 2. Public Brand Asset Delivery & Public Careers Portal
+| 2. Public Brand Asset Delivery, Careers Portal & Form Submission Endpoints
 |--------------------------------------------------------------------------
 */
-// Streams uploaded company logo directly from storage/app/public (works on Hostinger/cPanel without symlinks)
 Route::get('/brand/logo', [SettingsController::class, 'logo'])->name('brand.logo');
 
 Route::middleware('installed')->group(function () {
@@ -49,6 +51,23 @@ Route::middleware('installed')->group(function () {
     Route::get('/careers/track/{trackingCode}', [CareerPortalController::class, 'track'])->name('careers.track');
     Route::get('/careers/track/{trackingCode}/status.json', [CareerPortalController::class, 'trackStatusJson'])
         ->name('careers.track.json');
+
+    // Public / Frontend Form Submissions (also target of Form Submission workflow steps)
+    Route::get('/forms/{form:slug}', [FormController::class, 'showPublic'])->name('forms.public.show');
+    Route::post('/forms/{form:slug}', [FormController::class, 'submitPublic'])->name('forms.public.submit');
+
+    // External Incoming Webhook REST API Endpoints (CSRF-exempt under api/webhooks/*; authenticated via API Key + Secret / HMAC)
+    Route::prefix('api/webhooks')->name('api.webhooks.')->group(function () {
+        // Functionality 1: Create new form entry & start workflow (REST + v1 + v2 aliases)
+        Route::post('/forms/{form:slug}/{webhookId}', [IncomingWebhookController::class, 'createEntry'])->name('forms.create');
+        Route::post('/v1/forms/{form:slug}/{webhookId}', [IncomingWebhookController::class, 'createEntry'])->name('v1.forms.create');
+        Route::post('/v2/forms/{form:slug}/{webhookId}', [IncomingWebhookController::class, 'createEntry'])->name('v2.forms.create');
+
+        // Functionality 2: Resume workflow paused at an Incoming Webhook step (REST + v1 + v2 aliases)
+        Route::post('/entries/{entryCode}/steps/{stepId}', [IncomingWebhookController::class, 'resumeStep'])->name('entries.resume');
+        Route::post('/v1/entries/{entryCode}/steps/{stepId}', [IncomingWebhookController::class, 'resumeStep'])->name('v1.entries.resume');
+        Route::post('/v2/entries/{entryCode}/steps/{stepId}', [IncomingWebhookController::class, 'resumeStep'])->name('v2.entries.resume');
+    });
 
     // Admin Authentication (authenticated users are redirected straight to dashboard)
     Route::middleware('guest')->group(function () {
@@ -98,7 +117,35 @@ Route::middleware('installed')->group(function () {
             ->middleware('permission:applications.update_status')
             ->name('applications.transition');
 
-        // System Settings (Appearance, Firebase OTP, SMTP, Redis, Company Profile)
+        // Forms Module (3 Separated Settings Tabs: Submission, Confirmations & Notifications, Workflow Steps)
+        Route::get('/forms', [FormController::class, 'index'])->middleware('permission:forms.view')->name('forms.index');
+        Route::get('/forms/create', [FormController::class, 'create'])->middleware('permission:forms.manage')->name('forms.create');
+        Route::post('/forms', [FormController::class, 'store'])->middleware('permission:forms.manage')->name('forms.store');
+        Route::get('/forms/{form:slug}/settings', [FormController::class, 'edit'])->middleware('permission:forms.view')->name('forms.edit');
+        Route::post('/forms/{form:slug}/settings/submission', [FormController::class, 'updateSubmission'])->middleware('permission:forms.manage')->name('forms.settings.submission');
+        Route::post('/forms/{form:slug}/settings/confirmations', [FormController::class, 'updateConfirmations'])->middleware('permission:forms.manage')->name('forms.settings.confirmations');
+        Route::post('/forms/{form:slug}/settings/notifications', [FormController::class, 'updateNotifications'])->middleware('permission:forms.manage')->name('forms.settings.notifications');
+        Route::post('/forms/{form:slug}/settings/workflow', [FormController::class, 'updateWorkflow'])->middleware('permission:forms.manage')->name('forms.settings.workflow');
+        Route::post('/forms/{form:slug}/settings/webhooks', [FormController::class, 'updateIncomingWebhooks'])->middleware('permission:forms.manage')->name('forms.settings.webhooks');
+        Route::get('/forms/{form:slug}/export', [FormController::class, 'exportJson'])->middleware('permission:forms.view')->name('forms.export');
+        Route::post('/forms/{form:slug}/import', [FormController::class, 'importJson'])->middleware('permission:forms.manage')->name('forms.import');
+        Route::delete('/forms/{form:slug}', [FormController::class, 'destroy'])->middleware('permission:forms.manage')->name('forms.destroy');
+
+        // Workflow Dashboard (Inbox, Submit, Status, Activity, Reports, Entry Details)
+        Route::prefix('workflows')->name('workflows.')->group(function () {
+            Route::get('/inbox', [WorkflowDashboardController::class, 'inbox'])->middleware('permission:workflows.inbox')->name('inbox');
+            Route::get('/submit', [WorkflowDashboardController::class, 'submit'])->middleware('permission:forms.view')->name('submit');
+            Route::get('/status', [WorkflowDashboardController::class, 'status'])->middleware('permission:workflows.status')->name('status');
+            Route::get('/activity', [WorkflowDashboardController::class, 'activity'])->middleware('permission:workflows.status')->name('activity');
+            Route::get('/reports', [WorkflowDashboardController::class, 'reports'])->middleware('permission:workflows.reports')->name('reports');
+            Route::get('/entries/{entry}', [WorkflowDashboardController::class, 'show'])->middleware('permission:workflows.status')->name('show');
+            Route::post('/entries/{entry}/approve', [WorkflowDashboardController::class, 'actApproval'])->middleware('permission:workflows.inbox')->name('approve');
+            Route::post('/entries/{entry}/input', [WorkflowDashboardController::class, 'actUserInput'])->middleware('permission:workflows.inbox')->name('input');
+            Route::post('/entries/{entry}/incoming-webhook', [WorkflowDashboardController::class, 'actIncomingWebhook'])->middleware('permission:workflows.inbox')->name('incoming_webhook');
+            Route::post('/entries/{entry}/restart', [WorkflowDashboardController::class, 'restart'])->middleware('permission:forms.manage')->name('restart');
+        });
+
+        // System Settings (Appearance, Default Workflow, Firebase OTP, SMTP, Redis, Company Profile)
         Route::get('/settings', [SettingsController::class, 'index'])
             ->middleware('permission:settings.view')
             ->name('settings.index');

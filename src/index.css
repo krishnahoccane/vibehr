@@ -25,3 +25,14 @@
 .text-balance {
   text-wrap: balance;
 }
+
+.brand-btn-primary {
+  background-color: #1d4ed8;
+  color: #ffffff;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.brand-btn-primary:hover {
+  background-color: #1e40af;
+}
+

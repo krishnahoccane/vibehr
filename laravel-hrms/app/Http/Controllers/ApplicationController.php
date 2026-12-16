@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\ApplicationStatusHistory;
+use App\Models\FormEntry;
 use App\Models\JobApplication;
 use App\Models\JobPosting;
+use App\Services\FormWorkflowEngine;
 use App\Services\WorkflowService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -48,11 +50,13 @@ class ApplicationController extends Controller
     public function show(JobApplication $application): View
     {
         WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
         $application->load(['jobPosting', 'assignee', 'statusHistories.actor']);
         $pipelineStages = $application->pipelineStages();
         $allowedTransitions = $application->allowedTransitions();
+        $workflowEntry = FormEntry::where('job_application_id', $application->id)->latest()->first();
 
-        return view('applications.show', compact('application', 'pipelineStages', 'allowedTransitions'));
+        return view('applications.show', compact('application', 'pipelineStages', 'allowedTransitions', 'workflowEntry'));
     }
 
     /**

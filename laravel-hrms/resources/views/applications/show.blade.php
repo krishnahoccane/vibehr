@@ -20,6 +20,16 @@
                 </div>
             </div>
 
+            @if(!empty($workflowEntry))
+                <div class="mb-5 p-3.5 rounded-md border border-indigo-200 bg-indigo-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                        <span class="font-semibold text-indigo-950">Automated Post-Submission Workflow ({{ $workflowEntry->entry_code }})</span>
+                        <span class="text-indigo-800 ml-1">· {{ $workflowEntry->statusLabel() }} @if($workflowEntry->current_step_name) ({{ $workflowEntry->current_step_name }}) @endif</span>
+                    </div>
+                    <a href="{{ route('admin.workflows.show', $workflowEntry) }}" class="font-semibold text-indigo-700 hover:underline whitespace-nowrap">Open Workflow Details &amp; Inbox Action &rarr;</a>
+                </div>
+            @endif
+
             {{-- Dynamic Job Workflow Stepper --}}
             @if(count($pipelineStages) > 0)
                 @php $currentIdx = $application->stepIndex(); @endphp

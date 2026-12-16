@@ -42,6 +42,12 @@
                     @if(auth()->user()->hasPermission('applications.view'))
                         <a href="{{ route('admin.applications.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.applications.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Applications</a>
                     @endif
+                    @if(auth()->user()->hasPermission('forms.view'))
+                        <a href="{{ route('admin.forms.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.forms.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Forms</a>
+                    @endif
+                    @if(auth()->user()->hasPermission('workflows.inbox') || auth()->user()->hasPermission('workflows.status'))
+                        <a href="{{ route('admin.workflows.inbox') }}" class="whitespace-nowrap {{ request()->routeIs('admin.workflows.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Workflows</a>
+                    @endif
                     @if(auth()->user()->hasPermission('roles.view'))
                         <a href="{{ route('admin.roles.index') }}" class="whitespace-nowrap {{ request()->routeIs('admin.roles.*') ? 'text-white underline underline-offset-8' : 'hover:text-white' }}">Roles</a>
                     @endif
@@ -78,6 +84,12 @@
                 @endif
                 @if(auth()->user()->hasPermission('applications.view'))
                     <a href="{{ route('admin.applications.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.applications.*') ? $navActive : $navIdle }}">{{ $isCompact ? 'Apps' : 'Applications' }}</a>
+                @endif
+                @if(auth()->user()->hasPermission('forms.view'))
+                    <a href="{{ route('admin.forms.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.forms.*') ? $navActive : $navIdle }}">{{ $isCompact ? 'Forms' : 'Forms & Rules' }}</a>
+                @endif
+                @if(auth()->user()->hasPermission('workflows.inbox') || auth()->user()->hasPermission('workflows.status'))
+                    <a href="{{ route('admin.workflows.inbox') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.workflows.*') ? $navActive : $navIdle }}">{{ $isCompact ? 'Flow' : 'Workflow Dashboard' }}</a>
                 @endif
                 @if(auth()->user()->hasPermission('roles.view'))
                     <a href="{{ route('admin.roles.index') }}" class="block px-3 py-2 rounded-md {{ $isCompact ? 'text-center text-xs' : '' }} {{ request()->routeIs('admin.roles.*') ? $navActive : $navIdle }}">{{ $isCompact ? 'RBAC' : 'Roles & Permissions' }}</a>

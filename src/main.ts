@@ -34,6 +34,35 @@ import {
   type WorkflowStage,
   type WorkflowStageType,
 } from './state.ts';
+import {
+  createDefaultStep,
+  generateWebhookToken,
+  type AutomationStepType,
+  type ConditionOperator,
+  type FormConfirmationRule,
+  type FormFieldDef,
+  type FormNotificationRule,
+  type HrmsFormRecord,
+  type IncomingWebhookConfig,
+  type StepHighlight,
+} from './formsWorkflowData.ts';
+import {
+  executePreviewFormSubmission,
+  parseIncomingRawPayload,
+  processPreviewApproval,
+  processPreviewUserInput,
+  renderFormSettingsView,
+  renderFormSubmitView,
+  renderFormsIndexView,
+  renderWorkflowDashboardView,
+  renderWorkflowDetailView,
+  restartPreviewWorkflow,
+  resumePreviewIncomingWebhookStep,
+  triggerPreviewIncomingWebhookCreate,
+  type FormConfirmationResult,
+  type FormSettingsTab,
+  type WorkflowDashTab,
+} from './formsWorkflowUi.ts';
 
 type WorkspaceView =
   | 'dashboard'
@@ -41,6 +70,11 @@ type WorkspaceView =
   | 'job_form'
   | 'applications'
   | 'application_detail'
+  | 'forms'
+  | 'form_settings'
+  | 'form_submit'
+  | 'workflows_dashboard'
+  | 'workflow_detail'
   | 'roles'
   | 'role_form'
   | 'settings'
@@ -83,6 +117,18 @@ interface UiState {
   settingsWorkflowDraft: WorkflowStage[];
   jobUseDefaultWorkflow: boolean;
   jobWorkflowDraft: WorkflowStage[];
+  // Forms & Workflow Automation Suite UI state
+  showCreateFormModal: boolean;
+  selectedFormId: number | null;
+  formSettingsTab: FormSettingsTab;
+  workflowDashTab: WorkflowDashTab;
+  selectedWorkflowEntryId: number | null;
+  parentEntryIdForForm: number | null;
+  lastFormConfirmation: FormConfirmationResult | null;
+  wfStatusFormFilter: string;
+  wfStatusStateFilter: string;
+  wfShowSubmitter: boolean;
+  wfShowLastUpdated: boolean;
 }
 
 const COUNTRY_ISD_CODES: Array<{ code: string; iso: string; name: string }> = [
@@ -163,6 +209,17 @@ const ui: UiState = {
   settingsWorkflowDraft: cloneWorkflowStages(appData.settings.defaultWorkflow),
   jobUseDefaultWorkflow: true,
   jobWorkflowDraft: cloneWorkflowStages(appData.settings.defaultWorkflow),
+  showCreateFormModal: false,
+  selectedFormId: appData.forms[0]?.id ?? null,
+  formSettingsTab: 'workflow',
+  workflowDashTab: 'inbox',
+  selectedWorkflowEntryId: appData.formEntries[0]?.id ?? null,
+  parentEntryIdForForm: null,
+  lastFormConfirmation: null,
+  wfStatusFormFilter: '',
+  wfStatusStateFilter: '',
+  wfShowSubmitter: true,
+  wfShowLastUpdated: true,
 };
 
 function renderWorkflowPipelineBadges(stages: WorkflowStage[]): string {
@@ -474,6 +531,11 @@ function getBreadcrumb(): string {
     job_form: ui.editingJobId ? `${brand} / Jobs / Edit Opening` : `${brand} / Jobs / Create Opening`,
     applications: `${brand} / Applications`,
     application_detail: `${brand} / Applications / Candidate Workflow`,
+    forms: `${brand} / Forms & Post-Submission Automation`,
+    form_settings: `${brand} / Forms / ${ui.formSettingsTab.charAt(0).toUpperCase() + ui.formSettingsTab.slice(1)} Settings`,
+    form_submit: `${brand} / Forms / Live Submission`,
+    workflows_dashboard: `${brand} / Workflow Dashboard / ${ui.workflowDashTab.charAt(0).toUpperCase() + ui.workflowDashTab.slice(1)}`,
+    workflow_detail: `${brand} / Workflow Dashboard / Entry Details`,
     roles: `${brand} / Roles & Permissions`,
     role_form: ui.editingRoleId ? `${brand} / Roles / Edit Role` : `${brand} / Roles / Create Role`,
     settings: `${brand} / Settings / ${settingsTabLabel[ui.settingsTab]}`,
@@ -528,6 +590,8 @@ function renderNavigationShell(): string {
     ui.view === view ||
     (view === 'jobs' && ui.view === 'job_form') ||
     (view === 'applications' && ui.view === 'application_detail') ||
+    (view === 'forms' && (ui.view === 'form_settings' || ui.view === 'form_submit')) ||
+    (view === 'workflows_dashboard' && ui.view === 'workflow_detail') ||
     (view === 'roles' && ui.view === 'role_form') ||
     (view === 'careers' && ui.view === 'careers_apply');
 
@@ -550,6 +614,8 @@ function renderNavigationShell(): string {
             ${topLink('dashboard', 'Dashboard', 'dashboard.view')}
             ${topLink('jobs', 'Jobs', 'jobs.view')}
             ${topLink('applications', 'Applications', 'applications.view')}
+            ${topLink('forms', 'Forms & Rules', 'forms.view')}
+            ${topLink('workflows_dashboard', 'Workflows', 'workflows.inbox')}
             ${topLink('roles', 'Roles', 'roles.view')}
             ${topLink('settings', 'Settings', 'settings.view')}
             ${topLink('careers', 'Careers')}
@@ -606,6 +672,8 @@ function renderNavigationShell(): string {
             ${navBtn('dashboard', 'Dashboard', 'Home', 'dashboard.view')}
             ${navBtn('jobs', 'Jobs', 'Jobs', 'jobs.view')}
             ${navBtn('applications', 'Applications', 'Apps', 'applications.view')}
+            ${navBtn('forms', 'Forms & Rules', 'Forms', 'forms.view')}
+            ${navBtn('workflows_dashboard', 'Workflow Dashboard', 'Inbox', 'workflows.inbox')}
             ${navBtn('roles', 'Roles & Permissions', 'RBAC', 'roles.view')}
             ${navBtn('settings', 'Settings', 'Config', 'settings.view')}
           </nav>
@@ -2719,6 +2787,26 @@ function renderMainContent(): string {
       return renderApplicationsView();
     case 'application_detail':
       return renderApplicationDetailView();
+    case 'forms':
+      return renderFormsIndexView(appData, ui.showCreateFormModal);
+    case 'form_settings':
+      return renderFormSettingsView(appData, ui.selectedFormId ?? appData.forms[0]?.id ?? 1, ui.formSettingsTab);
+    case 'form_submit':
+      return renderFormSubmitView(
+        appData,
+        ui.selectedFormId ?? appData.forms[0]?.id ?? 1,
+        ui.parentEntryIdForForm,
+        ui.lastFormConfirmation
+      );
+    case 'workflows_dashboard':
+      return renderWorkflowDashboardView(appData, ui.workflowDashTab, {
+        formId: ui.wfStatusFormFilter,
+        status: ui.wfStatusStateFilter,
+        showSubmitter: ui.wfShowSubmitter,
+        showLastUpdated: ui.wfShowLastUpdated,
+      });
+    case 'workflow_detail':
+      return renderWorkflowDetailView(appData, ui.selectedWorkflowEntryId ?? appData.formEntries[0]?.id ?? 0);
     case 'roles':
       return renderRolesView();
     case 'role_form':
@@ -3156,6 +3244,258 @@ document.addEventListener('click', (event) => {
         hintEl.textContent = 'Test email verified. You can now save your SMTP credentials.';
       }
       showSmtpStatus(true, `Test email sent to ${testEmail} via ${host}:${port}. You may now save your SMTP credentials.`);
+    } else if (action === 'go-view') {
+      const nextView = actionEl.dataset.view as WorkspaceView | undefined;
+      if (nextView) {
+        ui.view = nextView;
+        render();
+      }
+    } else if (action === 'toggle-create-form') {
+      ui.showCreateFormModal = !ui.showCreateFormModal;
+      render();
+    } else if (action === 'open-form-settings') {
+      ui.selectedFormId = Number(actionEl.dataset.formId ?? appData.forms[0]?.id ?? 1);
+      ui.formSettingsTab = (actionEl.dataset.tab as FormSettingsTab) || 'submission';
+      ui.view = 'form_settings';
+      render();
+    } else if (action === 'open-form-submit') {
+      ui.selectedFormId = Number(actionEl.dataset.formId ?? appData.forms[0]?.id ?? 1);
+      ui.parentEntryIdForForm = actionEl.dataset.parentEntryId ? Number(actionEl.dataset.parentEntryId) : null;
+      ui.lastFormConfirmation = null;
+      ui.view = 'form_submit';
+      render();
+    } else if (action === 'switch-wf-tab') {
+      ui.workflowDashTab = (actionEl.dataset.tab as WorkflowDashTab) || 'inbox';
+      ui.view = 'workflows_dashboard';
+      render();
+    } else if (action === 'open-workflow-detail') {
+      ui.selectedWorkflowEntryId = Number(actionEl.dataset.entryId ?? 0);
+      ui.view = 'workflow_detail';
+      render();
+    } else if (action === 'restart-workflow') {
+      const entryId = Number(actionEl.dataset.entryId ?? 0);
+      const entry = appData.formEntries.find((e) => e.id === entryId);
+      if (entry) {
+        restartPreviewWorkflow(appData, entry, `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`);
+        saveAppData(appData);
+        showToast(`Workflow restarted from Step 1 for ${entry.entryCode}.`, 'info');
+      }
+    } else if (action === 'add-form-field') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        const n = f.fields.length + 1;
+        f.fields.push({ key: `custom_field_${n}`, label: `Custom Field ${n}`, type: 'text', required: false, options: '', defaultValue: '' });
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'delete-form-field') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && idx >= 0 && f.fields.length > 1) {
+        f.fields.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'add-confirmation') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        const rule: FormConfirmationRule = {
+          id: `conf_${Date.now()}`,
+          name: `Confirmation ${f.confirmations.length + 1}`,
+          isDefault: false,
+          isActive: true,
+          type: 'text',
+          message: 'Thank you {submitter_name}! Entry {entry_code} has been recorded.',
+          pageRoute: '',
+          redirectUrl: '',
+          queryString: '',
+          disableAutoFormat: false,
+          condition: { enabled: true, field: f.fields[0]?.key ?? '', operator: 'is', value: '' },
+        };
+        f.confirmations.push(rule);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'duplicate-confirmation') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && f.confirmations[idx]) {
+        const clone = JSON.parse(JSON.stringify(f.confirmations[idx])) as FormConfirmationRule;
+        clone.id = `conf_${Date.now()}`;
+        clone.name = `${clone.name} (Copy)`;
+        clone.isDefault = false;
+        f.confirmations.splice(idx + 1, 0, clone);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'delete-confirmation') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && idx >= 0 && !f.confirmations[idx]?.isDefault) {
+        f.confirmations.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'add-notification') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        const rule: FormNotificationRule = {
+          id: `notif_${Date.now()}`,
+          name: `Notification ${f.notifications.length + 1}`,
+          isActive: true,
+          event: 'form_submitted',
+          sendToType: 'role',
+          sendToEmail: '',
+          sendToField: f.fields.find((x) => x.type === 'email')?.key ?? '',
+          sendToRole: 'hr-manager',
+          fromName: '{company_name} HR',
+          fromEmail: appData.settings.smtp.fromAddress || 'hr@company.com',
+          replyTo: '',
+          cc: '',
+          bcc: '',
+          subject: 'New {form_name} entry ({entry_code})',
+          message: 'A new submission ({entry_code}) was received from {submitter_name}.',
+          attachFiles: false,
+          disableAutoFormat: false,
+          condition: { enabled: false, field: f.fields[0]?.key ?? '', operator: 'is', value: '' },
+        };
+        f.notifications.push(rule);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'duplicate-notification') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && f.notifications[idx]) {
+        const clone = JSON.parse(JSON.stringify(f.notifications[idx])) as FormNotificationRule;
+        clone.id = `notif_${Date.now()}`;
+        clone.name = `${clone.name} (Copy)`;
+        f.notifications.splice(idx + 1, 0, clone);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'delete-notification') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && idx >= 0) {
+        f.notifications.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'add-wf-step') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        f.workflow.steps.push(createDefaultStep(f.workflow.steps.length + 1));
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'duplicate-wf-step') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && f.workflow.steps[idx]) {
+        const clone = JSON.parse(JSON.stringify(f.workflow.steps[idx]));
+        clone.id = `step_copy_${Date.now()}`;
+        clone.name = `${clone.name} (Copy)`;
+        f.workflow.steps.splice(idx + 1, 0, clone);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'delete-wf-step') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && idx >= 0) {
+        f.workflow.steps.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'move-wf-step') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      const dir = actionEl.dataset.dir;
+      const swap = dir === 'up' ? idx - 1 : idx + 1;
+      if (f && idx >= 0 && swap >= 0 && swap < f.workflow.steps.length) {
+        const tmp = f.workflow.steps[idx];
+        f.workflow.steps[idx] = f.workflow.steps[swap];
+        f.workflow.steps[swap] = tmp;
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'add-incoming-webhook') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        const newWh: IncomingWebhookConfig = {
+          id: `wh_${Date.now().toString(36)}`,
+          name: `Incoming Webhook ${f.incomingWebhooks.length + 1}`,
+          isActive: true,
+          apiVersion: 'rest',
+          apiKey: generateWebhookToken('whk', 12),
+          apiSecret: generateWebhookToken('whs', 18),
+          requireHttps: true,
+          validateRules: false,
+          fieldMapping: f.fields.slice(0, 3).map((fld) => `${fld.key}=${fld.key}`).join('\n'),
+        };
+        f.incomingWebhooks.push(newWh);
+        saveAppData(appData);
+        showToast(`Created incoming webhook "${newWh.name}" with fresh API Key & Secret.`);
+      }
+    } else if (action === 'delete-incoming-webhook') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && idx >= 0 && f.incomingWebhooks[idx]) {
+        f.incomingWebhooks.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'regen-incoming-webhook-keys') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && f.incomingWebhooks[idx]) {
+        f.incomingWebhooks[idx].apiKey = generateWebhookToken('whk', 12);
+        f.incomingWebhooks[idx].apiSecret = generateWebhookToken('whs', 18);
+        saveAppData(appData);
+        showToast('Regenerated API Key & Secret for incoming webhook.', 'info');
+      }
+    } else if (action === 'regen-step-webhook-keys') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      if (f && f.workflow.steps[idx]) {
+        f.workflow.steps[idx].apiKey = generateWebhookToken('whk', 12);
+        f.workflow.steps[idx].apiSecret = generateWebhookToken('whs', 18);
+        saveAppData(appData);
+        showToast('Regenerated callback API Key & Secret for workflow step.', 'info');
+      }
+    } else if (action === 'export-form-json') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      if (f) {
+        const bundle = {
+          version: '1.0',
+          exported_at: new Date().toISOString(),
+          form: {
+            name: f.name,
+            slug: f.slug,
+            category: f.category,
+            description: f.description,
+            status: f.status,
+            fields: f.fields,
+            submission_settings: f.submissionSettings,
+            dashboard_display: f.dashboardDisplay,
+            confirmations: f.confirmations,
+            notifications: f.notifications,
+            workflow: f.workflow,
+            incoming_webhooks: f.incomingWebhooks,
+          },
+        };
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${f.slug}-workflow-export.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`Exported "${f.name}" (including ${f.incomingWebhooks.length} incoming webhook(s) & ${f.workflow.steps.length} workflow steps).`);
+      }
     } else if (action === 'reset-demo') {
       appData = createInitialData();
       saveAppData(appData);
@@ -3238,6 +3578,271 @@ document.addEventListener('change', (event) => {
         statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
         statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
       }
+    }
+  } else if (target.hasAttribute('data-wf-filter')) {
+    const k = target.getAttribute('data-wf-filter');
+    const val = (target as HTMLSelectElement).value;
+    if (k === 'formId') ui.wfStatusFormFilter = val;
+    if (k === 'status') ui.wfStatusStateFilter = val;
+    render();
+  } else if (target.hasAttribute('data-wf-display')) {
+    const k = target.getAttribute('data-wf-display');
+    const checked = (target as HTMLInputElement).checked;
+    if (k === 'showSubmitter') ui.wfShowSubmitter = checked;
+    if (k === 'showLastUpdated') ui.wfShowLastUpdated = checked;
+    render();
+  } else if (target.hasAttribute('data-form-meta')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const key = target.getAttribute('data-form-meta');
+    if (f && key) {
+      if (key === 'name') f.name = (target as HTMLInputElement).value;
+      if (key === 'description') f.description = (target as HTMLInputElement).value;
+      if (key === 'status') f.status = (target as HTMLSelectElement).value as 'active' | 'inactive';
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-form-sub')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const key = target.getAttribute('data-form-sub');
+    if (f && key) {
+      const val = (target as HTMLInputElement).value;
+      if (key === 'submitButtonLabel') f.submissionSettings.submitButtonLabel = val;
+      if (key === 'maxEntries') f.submissionSettings.maxEntries = val ? Number(val) : null;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-form-sub-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const key = target.getAttribute('data-form-sub-bool') as keyof HrmsFormRecord['submissionSettings'];
+    if (f && key) {
+      (f.submissionSettings as Record<string, unknown>)[key] = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-field-edit')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-field-edit') as keyof FormFieldDef;
+    if (f && f.fields[idx] && key) {
+      (f.fields[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-field-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    if (f && f.fields[idx]) {
+      f.fields[idx].required = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-conf-edit')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-conf-edit');
+    if (f && f.confirmations[idx] && key) {
+      (f.confirmations[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
+      saveAppData(appData);
+      if (key === 'type') render();
+    }
+  } else if (target.hasAttribute('data-conf-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-conf-bool');
+    if (f && f.confirmations[idx] && key) {
+      (f.confirmations[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-conf-cond')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-conf-cond');
+    if (f && f.confirmations[idx] && key) {
+      if (key === 'enabled') f.confirmations[idx].condition.enabled = (target as HTMLInputElement).checked;
+      else if (key === 'field') f.confirmations[idx].condition.field = (target as HTMLSelectElement).value;
+      else if (key === 'operator') f.confirmations[idx].condition.operator = (target as HTMLSelectElement).value as ConditionOperator;
+      else if (key === 'value') f.confirmations[idx].condition.value = (target as HTMLInputElement).value;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-notif-edit')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-notif-edit');
+    if (f && f.notifications[idx] && key) {
+      (f.notifications[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
+      saveAppData(appData);
+      if (key === 'sendToType') render();
+    }
+  } else if (target.hasAttribute('data-notif-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-notif-bool');
+    if (f && f.notifications[idx] && key) {
+      (f.notifications[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-notif-cond')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-notif-cond');
+    if (f && f.notifications[idx] && key) {
+      if (key === 'enabled') f.notifications[idx].condition.enabled = (target as HTMLInputElement).checked;
+      else if (key === 'field') f.notifications[idx].condition.field = (target as HTMLSelectElement).value;
+      else if (key === 'operator') f.notifications[idx].condition.operator = (target as HTMLSelectElement).value as ConditionOperator;
+      else if (key === 'value') f.notifications[idx].condition.value = (target as HTMLInputElement).value;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-wf-meta')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const key = target.getAttribute('data-wf-meta');
+    if (f && key) {
+      if (key === 'workflowName') f.workflow.workflowName = (target as HTMLInputElement).value;
+      if (key === 'description') f.workflow.description = (target as HTMLInputElement).value;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-wf-meta-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    if (f) {
+      f.workflow.isActive = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-edit')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-step-edit');
+    if (f && f.workflow.steps[idx] && key) {
+      const val = (target as HTMLInputElement).value;
+      if (key === 'dueDays') {
+        f.workflow.steps[idx].dueDays = val ? Number(val) : null;
+      } else if (key === 'type') {
+        const nextType = val as AutomationStepType;
+        f.workflow.steps[idx].type = nextType;
+        if (nextType === 'incoming_webhook') {
+          if (!f.workflow.steps[idx].apiKey) f.workflow.steps[idx].apiKey = generateWebhookToken('whk', 12);
+          if (!f.workflow.steps[idx].apiSecret) f.workflow.steps[idx].apiSecret = generateWebhookToken('whs', 18);
+          if (!f.workflow.steps[idx].webhookName) f.workflow.steps[idx].webhookName = f.workflow.steps[idx].name;
+        }
+        saveAppData(appData);
+        render();
+        return;
+      } else if (key === 'highlight') {
+        f.workflow.steps[idx].highlight = val as StepHighlight;
+        saveAppData(appData);
+        render();
+        return;
+      } else {
+        (f.workflow.steps[idx] as unknown as Record<string, unknown>)[key] = val;
+        if (key === 'sendToType') {
+          saveAppData(appData);
+          render();
+          return;
+        }
+      }
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-step-bool');
+    if (f && f.workflow.steps[idx] && key) {
+      (f.workflow.steps[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+      if (key === 'isActive') render();
+    }
+  } else if (target.hasAttribute('data-step-cond')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-step-cond');
+    if (f && f.workflow.steps[idx] && key) {
+      if (key === 'enabled') f.workflow.steps[idx].condition.enabled = (target as HTMLInputElement).checked;
+      else if (key === 'field') f.workflow.steps[idx].condition.field = (target as HTMLSelectElement).value;
+      else if (key === 'operator') f.workflow.steps[idx].condition.operator = (target as HTMLSelectElement).value as ConditionOperator;
+      else if (key === 'value') f.workflow.steps[idx].condition.value = (target as HTMLInputElement).value;
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-sched')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-step-sched');
+    if (f && f.workflow.steps[idx] && key) {
+      if (key === 'enabled') f.workflow.steps[idx].schedule.enabled = (target as HTMLInputElement).checked;
+      else if (key === 'delayValue') f.workflow.steps[idx].schedule.delayValue = Number((target as HTMLInputElement).value || 0);
+      else if (key === 'delayUnit') f.workflow.steps[idx].schedule.delayUnit = (target as HTMLSelectElement).value as 'minutes' | 'hours' | 'days';
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-exp')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-step-exp');
+    if (f && f.workflow.steps[idx] && key) {
+      if (key === 'enabled') f.workflow.steps[idx].expiration.enabled = (target as HTMLInputElement).checked;
+      else if (key === 'days') f.workflow.steps[idx].expiration.days = Number((target as HTMLInputElement).value || 7);
+      else if (key === 'action') f.workflow.steps[idx].expiration.action = (target as HTMLSelectElement).value as 'expire_step' | 'mark_rejected' | 'route_next';
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-role')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const roleSlug = target.getAttribute('data-step-role') ?? '';
+    const checked = (target as HTMLInputElement).checked;
+    if (f && f.workflow.steps[idx] && roleSlug) {
+      const roles = f.workflow.steps[idx].assigneeRoles;
+      if (checked && !roles.includes(roleSlug)) roles.push(roleSlug);
+      if (!checked) f.workflow.steps[idx].assigneeRoles = roles.filter((r) => r !== roleSlug);
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-step-editable')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const fieldKey = target.getAttribute('data-step-editable') ?? '';
+    const checked = (target as HTMLInputElement).checked;
+    if (f && f.workflow.steps[idx] && fieldKey) {
+      const fields = f.workflow.steps[idx].editableFields;
+      if (checked && !fields.includes(fieldKey)) fields.push(fieldKey);
+      if (!checked) f.workflow.steps[idx].editableFields = fields.filter((k) => k !== fieldKey);
+      saveAppData(appData);
+    }
+  } else if (target.hasAttribute('data-wh-edit')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-wh-edit');
+    if (f && f.incomingWebhooks[idx] && key) {
+      (f.incomingWebhooks[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
+      saveAppData(appData);
+      if (key === 'apiVersion') render();
+    }
+  } else if (target.hasAttribute('data-wh-bool')) {
+    const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
+    const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = target.getAttribute('data-wh-bool');
+    if (f && f.incomingWebhooks[idx] && key) {
+      (f.incomingWebhooks[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).checked;
+      saveAppData(appData);
+    }
+  } else if (target.id === 'import-form-json-input') {
+    const input = target as HTMLInputElement;
+    const file = input.files?.[0];
+    const f = appData.forms.find((x) => x.id === Number(input.getAttribute('data-form-id')));
+    if (file && f) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result ?? '{}'));
+          const src = parsed?.form ?? parsed;
+          if (!src || typeof src !== 'object') {
+            showToast('Invalid form export JSON format.', 'error');
+            return;
+          }
+          if (Array.isArray(src.fields) && src.fields.length > 0) f.fields = src.fields;
+          if (Array.isArray(src.confirmations)) f.confirmations = src.confirmations;
+          if (Array.isArray(src.notifications)) f.notifications = src.notifications;
+          if (src.workflow && Array.isArray(src.workflow.steps)) f.workflow = src.workflow;
+          if (Array.isArray(src.incoming_webhooks)) f.incomingWebhooks = src.incoming_webhooks;
+          else if (Array.isArray(src.incomingWebhooks)) f.incomingWebhooks = src.incomingWebhooks;
+          saveAppData(appData);
+          showToast(
+            `Imported configuration into "${f.name}" (${f.workflow.steps.length} workflow step(s), ${f.incomingWebhooks.length} incoming webhook(s)).`
+          );
+        } catch {
+          showToast('Could not parse uploaded JSON file.', 'error');
+        }
+      };
+      reader.readAsText(file);
     }
   }
 });
@@ -3511,6 +4116,26 @@ document.addEventListener('submit', (event) => {
     }
 
     appData.applications.unshift(newApp);
+
+    // Also route through the Job Application Form Workflow Automation Engine
+    const jobAppForm = appData.forms.find((f) => f.slug === 'job-application');
+    if (jobAppForm) {
+      executePreviewFormSubmission(
+        appData,
+        jobAppForm,
+        {
+          full_name: newApp.fullName,
+          email: newApp.email,
+          mobile_number: newApp.mobileNumber,
+          job_title: job?.title ?? 'Open Role',
+          portfolio_url: newApp.portfolioUrl,
+          cover_letter: newApp.coverLetter,
+          tracking_code: newApp.trackingCode,
+        },
+        newApp.fullName || 'Candidate'
+      );
+    }
+
     saveAppData(appData);
 
     ui.trackingCode = trackingCode;
@@ -3519,7 +4144,7 @@ document.addEventListener('submit', (event) => {
     ui.otpVerified = false;
     ui.otpMessage = '';
     ui.view = 'careers_track';
-    showToast(`Application submitted! Tracking ID: ${trackingCode}`);
+    showToast(`Application submitted! Tracking ID: ${trackingCode} — Post-submission workflow started.`);
     return;
   }
 
@@ -3676,6 +4301,226 @@ document.addEventListener('submit', (event) => {
     saveAppData(appData);
     ui.view = 'dashboard';
     showToast(`Installation complete! Welcome to ${appData.settings.companyName}.`);
+    return;
+  }
+
+  if (form.id === 'create-hrms-form') {
+    const name = String(fd.get('name') ?? '').trim();
+    if (!name) return;
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `form-${Date.now()}`;
+    const newFormId = appData.forms.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    const newForm: HrmsFormRecord = {
+      id: newFormId,
+      name,
+      slug,
+      category: (String(fd.get('category') ?? 'custom') as HrmsFormRecord['category']),
+      description: String(fd.get('description') ?? '').trim(),
+      status: 'active',
+      isSystem: false,
+      fields: [
+        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '' },
+        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '' },
+        { key: 'details', label: 'Request Details', type: 'textarea', required: true, options: '', defaultValue: '' },
+      ],
+      submissionSettings: {
+        requireAuth: false,
+        requireMobileOtp: false,
+        allowResubmission: true,
+        savePartialEnabled: false,
+        maxEntries: null,
+        submitButtonLabel: String(fd.get('submitButtonLabel') ?? 'Submit Form').trim() || 'Submit Form',
+      },
+      dashboardDisplay: {
+        showSubmitter: true,
+        showLastUpdated: true,
+        displayedFields: ['full_name', 'email'],
+      },
+      confirmations: [
+        {
+          id: `conf_default_${newFormId}`,
+          name: 'Default Confirmation',
+          isDefault: true,
+          isActive: true,
+          type: 'text',
+          message: 'Thank you {submitter_name}! Your {form_name} entry ({entry_code}) has been submitted.',
+          pageRoute: '',
+          redirectUrl: '',
+          queryString: '',
+          disableAutoFormat: false,
+          condition: { enabled: false, field: 'full_name', operator: 'not_empty', value: '' },
+        },
+      ],
+      notifications: [
+        {
+          id: `notif_default_${newFormId}`,
+          name: 'HR Admin Notification',
+          isActive: true,
+          event: 'form_submitted',
+          sendToType: 'role',
+          sendToEmail: '',
+          sendToField: 'email',
+          sendToRole: 'hr-manager',
+          fromName: '{company_name} HRMS',
+          fromEmail: appData.settings.smtp.fromAddress || 'hr@company.com',
+          replyTo: '{email}',
+          cc: '',
+          bcc: '',
+          subject: 'New {form_name} Submission ({entry_code})',
+          message: '{submitter_name} submitted {form_name}. Details: {details}',
+          attachFiles: false,
+          disableAutoFormat: false,
+          condition: { enabled: false, field: 'full_name', operator: 'not_empty', value: '' },
+        },
+      ],
+      workflow: {
+        workflowName: `${name} Workflow`,
+        description: 'Automated post-submission approval workflow.',
+        isActive: true,
+        steps: [createDefaultStep(1, { name: 'HR Manager Approval', type: 'approval', highlight: 'blue' })],
+      },
+      incomingWebhooks: [],
+    };
+    appData.forms.push(newForm);
+    saveAppData(appData);
+    ui.showCreateFormModal = false;
+    ui.selectedFormId = newFormId;
+    ui.formSettingsTab = 'submission';
+    ui.view = 'form_settings';
+    showToast(`Form "${name}" created! Configure fields, confirmations, notifications, and workflow steps.`);
+    return;
+  }
+
+  if (form.id === 'dynamic-hrms-submit-form') {
+    const formId = Number(form.dataset.formId ?? 0);
+    const parentEntryId = form.dataset.parentEntryId ? Number(form.dataset.parentEntryId) : null;
+    const hrmsForm = appData.forms.find((f) => f.id === formId);
+    if (!hrmsForm) return;
+    const submittedData: Record<string, string> = {};
+    hrmsForm.fields.forEach((field) => {
+      submittedData[field.key] = String(fd.get(field.key) ?? '').trim();
+    });
+    const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
+    const { entry, confirmation } = executePreviewFormSubmission(appData, hrmsForm, submittedData, actor, parentEntryId);
+    saveAppData(appData);
+    ui.lastFormConfirmation = confirmation;
+    ui.selectedWorkflowEntryId = entry.id;
+    ui.parentEntryIdForForm = null;
+    showToast(`Entry ${entry.entryCode} submitted and workflow started.`);
+    return;
+  }
+
+  if (form.id === 'wf-approval-action-form') {
+    const entryId = Number(form.dataset.entryId ?? 0);
+    const entry = appData.formEntries.find((e) => e.id === entryId);
+    if (!entry) return;
+    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+    const decision = (submitter?.dataset.decision === 'rejected' ? 'rejected' : 'approved') as 'approved' | 'rejected';
+    const comments = String(fd.get('comments') ?? '');
+    const editedFields: Record<string, string> = {};
+    fd.forEach((v, k) => {
+      if (k.startsWith('field__')) {
+        editedFields[k.slice(7)] = String(v).trim();
+      }
+    });
+    const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
+    const msg = processPreviewApproval(appData, entry, decision, comments, editedFields, actor);
+    saveAppData(appData);
+    showToast(msg, decision === 'approved' ? 'success' : 'info');
+    return;
+  }
+
+  if (form.id === 'wf-user-input-form') {
+    const entryId = Number(form.dataset.entryId ?? 0);
+    const entry = appData.formEntries.find((e) => e.id === entryId);
+    if (!entry) return;
+    const note = String(fd.get('note') ?? '');
+    const editedFields: Record<string, string> = {};
+    fd.forEach((v, k) => {
+      if (k.startsWith('field__')) {
+        editedFields[k.slice(7)] = String(v).trim();
+      }
+    });
+    const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
+    const msg = processPreviewUserInput(appData, entry, editedFields, note, actor);
+    saveAppData(appData);
+    showToast(msg, 'success');
+    return;
+  }
+
+  if (form.hasAttribute('data-sim-create-webhook')) {
+    const formId = Number(form.dataset.formId ?? 0);
+    const webhookId = form.getAttribute('data-sim-create-webhook') ?? '';
+    const hrmsForm = appData.forms.find((f) => f.id === formId);
+    const webhook = hrmsForm?.incomingWebhooks.find((w) => w.id === webhookId);
+    if (!hrmsForm || !webhook) return;
+
+    const format = (String(fd.get('format') ?? 'json') as 'json' | 'form-urlencoded' | 'multipart');
+    const rawPayload = String(fd.get('payload') ?? '');
+    const apiKey = String(fd.get('apiKey') ?? '');
+    const apiSecret = String(fd.get('apiSecret') ?? '');
+
+    const parsed = parseIncomingRawPayload(rawPayload, format);
+    if (!parsed.ok) {
+      showToast(parsed.error || 'Invalid webhook payload.', 'error');
+      return;
+    }
+
+    const result = triggerPreviewIncomingWebhookCreate(
+      appData,
+      hrmsForm,
+      webhook,
+      parsed.payload,
+      format,
+      apiKey,
+      apiSecret
+    );
+    if (!result.ok || !result.entry) {
+      showToast(`HTTP ${result.status}: ${result.error || 'Webhook rejected.'}`, 'error');
+      return;
+    }
+
+    saveAppData(appData);
+    ui.selectedWorkflowEntryId = result.entry.id;
+    ui.view = 'workflow_detail';
+    showToast(
+      `HTTP 201 Created — {"entry_id": ${result.entry.id}, "entry_code": "${result.entry.entryCode}"} — Workflow started!`
+    );
+    return;
+  }
+
+  if (form.id === 'wf-incoming-webhook-sim-form') {
+    const entryId = Number(form.dataset.entryId ?? 0);
+    const entry = appData.formEntries.find((e) => e.id === entryId);
+    if (!entry) return;
+
+    const format = (String(fd.get('format') ?? 'json') as 'json' | 'form-urlencoded' | 'multipart');
+    const rawPayload = String(fd.get('payload') ?? '');
+    const apiKey = String(fd.get('apiKey') ?? '');
+    const apiSecret = String(fd.get('apiSecret') ?? '');
+
+    const parsed = parseIncomingRawPayload(rawPayload, format);
+    if (!parsed.ok) {
+      showToast(parsed.error || 'Invalid webhook payload.', 'error');
+      return;
+    }
+
+    const actor = `Incoming Webhook (${appData.settings.superAdmin.name})`;
+    const res = resumePreviewIncomingWebhookStep(
+      appData,
+      entry,
+      parsed.payload,
+      format,
+      actor,
+      apiKey,
+      apiSecret
+    );
+    if (!res.ok) {
+      showToast(res.message, 'error');
+      return;
+    }
+    saveAppData(appData);
+    showToast(res.message, 'success');
+    return;
   }
 });
 
