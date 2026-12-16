@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Enums\ApplicationStatus;
+use App\Services\WorkflowService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -33,7 +33,6 @@ class JobApplication extends Model
     protected function casts(): array
     {
         return [
-            'status' => ApplicationStatus::class,
             'mobile_verified' => 'boolean',
             'mobile_verified_at' => 'datetime',
             'interview_at' => 'datetime',
@@ -54,6 +53,58 @@ class JobApplication extends Model
     public function statusHistories(): HasMany
     {
         return $this->hasMany(ApplicationStatusHistory::class)->orderByDesc('created_at');
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function workflowStages(): array
+    {
+        return WorkflowService::forJob($this->jobPosting);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function pipelineStages(): array
+    {
+        return WorkflowService::pipelineStages($this->workflowStages());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function statusMeta(): array
+    {
+        return WorkflowService::findStage($this->workflowStages(), (string) $this->status);
+    }
+
+    public function statusLabel(): string
+    {
+        return (string) ($this->statusMeta()['label'] ?? $this->status);
+    }
+
+    public function statusDescription(): string
+    {
+        return (string) ($this->statusMeta()['description'] ?? '');
+    }
+
+    public function stepIndex(): int
+    {
+        return WorkflowService::stepIndex($this->workflowStages(), (string) $this->status);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function allowedTransitions(): array
+    {
+        return WorkflowService::allowedTransitions($this->workflowStages(), (string) $this->status);
+    }
+
+    public function stageLabelFor(string $statusKey): string
+    {
+        return (string) (WorkflowService::findStage($this->workflowStages(), $statusKey)['label'] ?? $statusKey);
     }
 
     public static function generateTrackingCode(): string

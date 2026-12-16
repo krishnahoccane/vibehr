@@ -23,6 +23,8 @@ class JobPosting extends Model
         'description',
         'requirements',
         'status',
+        'use_default_workflow',
+        'custom_workflow',
         'closes_at',
         'created_by',
     ];
@@ -32,6 +34,8 @@ class JobPosting extends Model
         return [
             'closes_at' => 'date',
             'openings' => 'integer',
+            'use_default_workflow' => 'boolean',
+            'custom_workflow' => 'array',
         ];
     }
 
@@ -43,6 +47,21 @@ class JobPosting extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * Resolves the effective application workflow stages for this job posting.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function resolvedWorkflow(): array
+    {
+        return \App\Services\WorkflowService::forJob($this);
+    }
+
+    public function usesCustomWorkflow(): bool
+    {
+        return ! $this->use_default_workflow && is_array($this->custom_workflow) && count($this->custom_workflow) >= 2;
     }
 
     public function scopeActive(Builder $query): Builder

@@ -4,13 +4,23 @@ import {
   ALL_PERMISSIONS,
   LOGIN_STYLES,
   MENU_STYLES,
-  PIPELINE_STAGES,
+  SYSTEM_DEFAULT_WORKFLOW,
   UI_THEMES,
-  WORKFLOW_STATUSES,
+  cloneWorkflowStages,
   createInitialData,
+  findWorkflowStage,
   getActiveRole,
+  getAllDistinctStageOptions,
+  getAllowedTransitions,
+  getExitStages,
+  getInitialStage,
+  getPipelineStages,
+  getStageStepIndex,
+  getStageTone,
   hasPermission,
   loadAppData,
+  normalizeWorkflowStages,
+  resolveJobWorkflow,
   saveAppData,
   type AppData,
   type ApplicationRecord,
@@ -21,6 +31,8 @@ import {
   type RoleRecord,
   type ThemeKey,
   type ThemePreset,
+  type WorkflowStage,
+  type WorkflowStageType,
 } from './state.ts';
 
 type WorkspaceView =
@@ -41,7 +53,7 @@ type WorkspaceView =
 
 interface UiState {
   view: WorkspaceView;
-  settingsTab: 'appearance' | 'firebase' | 'smtp' | 'redis';
+  settingsTab: 'appearance' | 'workflow' | 'firebase' | 'smtp' | 'redis';
   isLoggedIn: boolean;
   installerStep: 1 | 2 | 3 | 4 | 5 | 6;
   editingJobId: number | null;
@@ -67,6 +79,10 @@ interface UiState {
   // SMTP test verification gates
   settingsSmtpTested: boolean;
   installSmtpTested: boolean;
+  // Workflow builder drafts
+  settingsWorkflowDraft: WorkflowStage[];
+  jobUseDefaultWorkflow: boolean;
+  jobWorkflowDraft: WorkflowStage[];
 }
 
 const COUNTRY_ISD_CODES: Array<{ code: string; iso: string; name: string }> = [
@@ -144,7 +160,151 @@ const ui: UiState = {
   verifiedMobiles: [],
   settingsSmtpTested: false,
   installSmtpTested: false,
+  settingsWorkflowDraft: cloneWorkflowStages(appData.settings.defaultWorkflow),
+  jobUseDefaultWorkflow: true,
+  jobWorkflowDraft: cloneWorkflowStages(appData.settings.defaultWorkflow),
 };
+
+function renderWorkflowPipelineBadges(stages: WorkflowStage[]): string {
+  const pipeline = getPipelineStages(stages);
+  const exits = getExitStages(stages);
+
+  const pipelineHtml =
+    pipeline.length === 0
+      ? '<span class="text-xs text-red-600">Add at least 2 pipeline stages (including a final hired stage).</span>'
+      : pipeline
+          .map((st, idx) => {
+            const label = st.label.trim() || `Stage ${idx + 1}`;
+            const pillClass =
+              st.type === 'hired'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-white border-slate-200 text-slate-800';
+            return `
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-medium ${pillClass}">
+                <span class="font-mono text-[10px] opacity-65">${String(idx + 1).padStart(2, '0')}</span>
+                <span>${esc(label)}</span>
+              </span>
+              ${idx < pipeline.length - 1 ? '<span class="text-slate-400 text-xs">&rarr;</span>' : ''}
+            `;
+          })
+          .join('');
+
+  const exitsHtml =
+    exits.length > 0
+      ? `<span class="text-slate-300 mx-1">|</span>
+         <span class="text-[11px] text-slate-500">Exit:</span>
+         ${exits
+           .map(
+             (st) =>
+               `<span class="inline-flex items-center px-2 py-0.5 rounded border border-red-200 bg-red-50 text-red-700 text-[11px] font-medium">${esc(st.label.trim() || 'Exit')}</span>`
+           )
+           .join('')}`
+      : '';
+
+  return pipelineHtml + exitsHtml;
+}
+
+function renderPreviewWorkflowBuilder(
+  target: 'default' | 'job',
+  stages: WorkflowStage[],
+  canEdit: boolean,
+  resetLabel: string
+): string {
+  return `
+    <div class="space-y-4" data-wf-builder="${target}">
+      <div class="rounded-md border border-slate-200 bg-slate-50 p-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Live Workflow Pipeline Preview</span>
+          <span class="text-[11px] text-slate-500">Candidates progress left-to-right; Exit stages are terminal outcomes</span>
+        </div>
+        <div id="wf-preview-bar-${target}" class="flex flex-wrap items-center gap-1.5">
+          ${renderWorkflowPipelineBadges(stages)}
+        </div>
+      </div>
+
+      <div class="space-y-2.5">
+        ${stages
+          .map(
+            (st, idx) => `
+          <div class="border border-slate-200 rounded-md p-3.5 bg-white space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="inline-flex items-center justify-center w-6 h-6 rounded bg-slate-100 text-slate-700 font-mono text-xs font-semibold">${String(idx + 1).padStart(2, '0')}</span>
+                <span class="text-xs font-semibold text-slate-900" data-wf-heading="${target}-${idx}">${esc(st.label || `Stage ${idx + 1}`)}</span>
+                <span class="text-[11px] font-mono text-slate-400">(${esc(st.key)})</span>
+              </div>
+              ${
+                canEdit
+                  ? `<div class="flex items-center gap-1.5">
+                      <button type="button" data-wf-target="${target}" data-wf-action="up" data-wf-index="${idx}" ${idx === 0 ? 'disabled' : ''} class="px-2 py-1 text-[11px] border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-35">Up</button>
+                      <button type="button" data-wf-target="${target}" data-wf-action="down" data-wf-index="${idx}" ${idx === stages.length - 1 ? 'disabled' : ''} class="px-2 py-1 text-[11px] border border-slate-200 rounded text-slate-600 hover:bg-slate-50 disabled:opacity-35">Down</button>
+                      <button type="button" data-wf-target="${target}" data-wf-action="remove" data-wf-index="${idx}" ${stages.length <= 2 ? 'disabled' : ''} class="px-2 py-1 text-[11px] border border-red-200 rounded text-red-700 hover:bg-red-50 disabled:opacity-35">Remove</button>
+                    </div>`
+                  : ''
+              }
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Stage Name <span class="text-red-500">*</span></label>
+                <input type="text" value="${esc(st.label)}" ${!canEdit ? 'readonly' : ''} data-wf-target="${target}" data-wf-index="${idx}" data-wf-field="label" placeholder="e.g. Manager Interview" class="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Stage Type</label>
+                <select ${!canEdit ? 'disabled' : ''} data-wf-target="${target}" data-wf-index="${idx}" data-wf-field="type" class="w-full px-2.5 py-1.5 border border-slate-300 bg-white rounded text-xs">
+                  <option value="pipeline" ${st.type === 'pipeline' ? 'selected' : ''}>Active Pipeline Step</option>
+                  <option value="hired" ${st.type === 'hired' ? 'selected' : ''}>Final Hired / Success</option>
+                  <option value="exit" ${st.type === 'exit' ? 'selected' : ''}>Terminal Exit (Rejected / Withdrawn)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-medium text-slate-600 mb-1">Candidate Description</label>
+                <input type="text" value="${esc(st.description)}" ${!canEdit ? 'readonly' : ''} data-wf-target="${target}" data-wf-index="${idx}" data-wf-field="description" placeholder="Shown on live tracker..." class="w-full px-2.5 py-1.5 border border-slate-300 rounded text-xs" />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-5 pt-1">
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <input type="checkbox" ${st.requiresInterview ? 'checked' : ''} ${!canEdit ? 'disabled' : ''} data-wf-target="${target}" data-wf-index="${idx}" data-wf-field="requiresInterview" class="rounded border-slate-300" />
+                Interview stage (highlights scheduling)
+              </label>
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <input type="checkbox" ${st.requiresOfferApproval ? 'checked' : ''} ${!canEdit ? 'disabled' : ''} data-wf-target="${target}" data-wf-index="${idx}" data-wf-field="requiresOfferApproval" class="rounded border-slate-300" />
+                Requires offer-approval permission
+              </label>
+            </div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+
+      ${
+        canEdit
+          ? `<div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button type="button" data-wf-target="${target}" data-wf-action="add" class="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-medium rounded-md">
+                + Add Workflow Stage
+              </button>
+              <button type="button" data-wf-target="${target}" data-wf-action="reset" class="text-xs text-slate-500 hover:text-slate-900 hover:underline">
+                ${esc(resetLabel)}
+              </button>
+            </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function getWorkflowDraft(target: 'default' | 'job'): WorkflowStage[] {
+  return target === 'default' ? ui.settingsWorkflowDraft : ui.jobWorkflowDraft;
+}
+
+function syncWorkflowPreviewBar(target: 'default' | 'job'): void {
+  const bar = document.getElementById(`wf-preview-bar-${target}`);
+  if (bar) {
+    bar.innerHTML = renderWorkflowPipelineBadges(getWorkflowDraft(target));
+  }
+}
 
 function buildPreviewFullPhone(countryCode: string, localInput: string): string {
   const code = countryCode.replace(/[^\d+]/g, '');
@@ -303,6 +463,7 @@ function getBreadcrumb(): string {
   const brand = getCompanyName();
   const settingsTabLabel: Record<UiState['settingsTab'], string> = {
     appearance: 'Appearance',
+    workflow: 'Application Workflow',
     firebase: 'Firebase OTP',
     smtp: 'SMTP Mail',
     redis: 'Redis',
@@ -500,14 +661,27 @@ function renderDashboardView(): string {
   const activeJobs = appData.jobs.filter((j) => j.status === 'active').length;
   const inactiveJobs = appData.jobs.filter((j) => j.status === 'inactive').length;
   const totalApps = appData.applications.length;
-  const interviews = appData.applications.filter((a) => a.status === 'interview_scheduled').length;
-  const offers = appData.applications.filter((a) => a.status === 'offer_extended').length;
-  const hired = appData.applications.filter((a) => a.status === 'hired').length;
+  const interviews = appData.applications.filter((a) => {
+    const job = getJobById(a.jobId);
+    const stage = findWorkflowStage(resolveJobWorkflow(appData, job), a.status, appData.settings.defaultWorkflow);
+    return stage.requiresInterview || a.status === 'interview_scheduled';
+  }).length;
+  const offers = appData.applications.filter((a) => {
+    const job = getJobById(a.jobId);
+    const stage = findWorkflowStage(resolveJobWorkflow(appData, job), a.status, appData.settings.defaultWorkflow);
+    return stage.requiresOfferApproval && stage.type !== 'hired';
+  }).length;
+  const hired = appData.applications.filter((a) => {
+    const job = getJobById(a.jobId);
+    const stage = findWorkflowStage(resolveJobWorkflow(appData, job), a.status, appData.settings.defaultWorkflow);
+    return stage.type === 'hired' || a.status === 'hired';
+  }).length;
 
   const recentApps = [...appData.applications].sort((a, b) => b.id - a.id).slice(0, 6);
   const topJobs = [...appData.jobs]
     .map((j) => ({ job: j, count: getApplicantCount(j.id) }))
     .sort((a, b) => b.count - a.count);
+  const funnelStages = getPipelineStages(appData.settings.defaultWorkflow);
 
   return `
     <div class="space-y-8">
@@ -564,7 +738,11 @@ function renderDashboardView(): string {
                 ${recentApps
                   .map((app) => {
                     const job = getJobById(app.jobId);
-                    const meta = WORKFLOW_STATUSES[app.status];
+                    const stage = findWorkflowStage(
+                      resolveJobWorkflow(appData, job),
+                      app.status,
+                      appData.settings.defaultWorkflow
+                    );
                     return `
                       <tr class="hover:bg-slate-50">
                         <td class="px-6 py-3">
@@ -572,7 +750,7 @@ function renderDashboardView(): string {
                           <div class="font-mono text-xs text-slate-500 tabular-nums">${esc(app.trackingCode)}</div>
                         </td>
                         <td class="px-4 py-3 text-slate-700">${esc(job?.title ?? 'Unknown')}</td>
-                        <td class="px-4 py-3 text-xs font-medium ${toneTextClass(meta.tone)}">${esc(meta.label)}</td>
+                        <td class="px-4 py-3 text-xs font-medium ${toneTextClass(getStageTone(stage))}">${esc(stage.label)}</td>
                         <td class="px-6 py-3 text-right font-mono text-xs text-slate-500 tabular-nums">${esc(app.createdAt)}</td>
                       </tr>
                     `;
@@ -584,24 +762,28 @@ function renderDashboardView(): string {
         </div>
 
         <div class="bg-white border border-slate-200 rounded-lg p-6">
-          <h2 class="font-display text-base font-semibold text-slate-900 mb-4">Hiring Workflow Funnel</h2>
+          <div class="flex items-center justify-between gap-2 mb-4">
+            <h2 class="font-display text-base font-semibold text-slate-900">Hiring Workflow Funnel</h2>
+            <button type="button" data-open-settings-tab="workflow" class="text-[11px] font-medium text-blue-700 hover:underline">Configure</button>
+          </div>
           <div class="space-y-3.5">
-            ${PIPELINE_STAGES.map((stageKey) => {
-              const meta = WORKFLOW_STATUSES[stageKey];
-              const count = appData.applications.filter((a) => a.status === stageKey).length;
-              const pct = totalApps > 0 ? Math.round((count / totalApps) * 100) : 0;
-              return `
-                <div>
-                  <div class="flex items-center justify-between text-xs mb-1">
-                    <span class="text-slate-700 font-medium">${esc(meta.label)}</span>
-                    <span class="font-mono tabular-nums text-slate-900">${count}</span>
+            ${funnelStages
+              .map((stage) => {
+                const count = appData.applications.filter((a) => a.status === stage.key).length;
+                const pct = totalApps > 0 ? Math.round((count / totalApps) * 100) : 0;
+                return `
+                  <div>
+                    <div class="flex items-center justify-between text-xs mb-1">
+                      <span class="text-slate-700 font-medium">${esc(stage.label)}</span>
+                      <span class="font-mono tabular-nums text-slate-900">${count}</span>
+                    </div>
+                    <div class="h-2 bg-slate-100 rounded overflow-hidden">
+                      <div class="h-full bg-blue-700" style="width: ${pct}%"></div>
+                    </div>
                   </div>
-                  <div class="h-2 bg-slate-100 rounded overflow-hidden">
-                    <div class="h-full bg-blue-700" style="width: ${pct}%"></div>
-                  </div>
-                </div>
-              `;
-            }).join('')}
+                `;
+              })
+              .join('')}
           </div>
 
           <div class="mt-6 pt-5 border-t border-slate-200">
@@ -682,16 +864,22 @@ function renderJobsView(): string {
                   : filtered
                       .map((job) => {
                         const applicantCount = getApplicantCount(job.id);
+                        const wfStages = resolveJobWorkflow(appData, job);
+                        const usesCustom = !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2;
                         return `
                           <tr class="hover:bg-slate-50">
                             <td class="px-6 py-4">
                               <div class="font-medium text-slate-900">${esc(job.title)}</div>
-                              <div class="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                              <div class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
                                 <span class="font-mono">${esc(job.code)}</span>
                                 <span>·</span>
                                 <span>${esc(employmentLabel(job.employmentType))}</span>
                                 <span>·</span>
                                 <span>${esc(workModeLabel(job.workMode))}</span>
+                                <span>·</span>
+                                <span class="${usesCustom ? 'text-blue-700 font-medium' : 'text-slate-500'}">
+                                  ${usesCustom ? `Custom Workflow (${getPipelineStages(wfStages).length} stages)` : 'Default Workflow'}
+                                </span>
                               </div>
                             </td>
                             <td class="px-4 py-4 text-slate-600">${esc(job.department)} · ${esc(job.location)}</td>
@@ -806,6 +994,36 @@ function renderJobFormView(): string {
           <textarea name="requirements" rows="4" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(existing?.requirements ?? '')}</textarea>
         </div>
 
+        <div class="pt-5 border-t border-slate-200 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 class="font-display text-sm font-semibold text-slate-900">Application Workflow</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Use your organization&rsquo;s default application workflow or disable it to configure a custom hiring pipeline for this job posting.</p>
+            </div>
+            <label class="inline-flex items-center gap-2.5 px-3 py-2 rounded-md border border-slate-200 bg-slate-50 cursor-pointer shrink-0">
+              <input type="checkbox" id="preview-use-default-workflow" name="useDefaultWorkflow" ${ui.jobUseDefaultWorkflow ? 'checked' : ''} class="rounded border-slate-300" />
+              <span class="text-xs font-semibold text-slate-800">Use Default Workflow</span>
+            </label>
+          </div>
+
+          <div id="preview-job-default-workflow-box" class="${ui.jobUseDefaultWorkflow ? '' : 'hidden'} rounded-md border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-slate-700">Active Default Workflow (inherited from Settings)</span>
+              <button type="button" data-open-settings-tab="workflow" class="text-xs font-medium text-blue-700 hover:underline">Manage Default Workflow &rarr;</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${renderWorkflowPipelineBadges(appData.settings.defaultWorkflow)}
+            </div>
+          </div>
+
+          <div id="preview-job-custom-workflow-box" class="${ui.jobUseDefaultWorkflow ? 'hidden' : ''} space-y-2">
+            <div class="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-md px-3.5 py-2.5">
+              Custom Workflow enabled for this job. Add, rename, reorder, or remove stages below.
+            </div>
+            ${renderPreviewWorkflowBuilder('job', ui.jobWorkflowDraft, true, 'Copy from Default Workflow')}
+          </div>
+        </div>
+
         <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
           <button type="button" data-nav="jobs" class="px-4 py-2 text-sm text-slate-600 hover:text-slate-900">Cancel</button>
           <button type="submit" class="px-5 py-2 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">${existing ? 'Update Job' : 'Publish Job'}</button>
@@ -848,10 +1066,10 @@ function renderApplicationsView(): string {
           </select>
           <select id="app-status-filter" class="px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
             <option value="">All Workflow Stages</option>
-            ${Object.values(WORKFLOW_STATUSES)
+            ${getAllDistinctStageOptions(appData)
               .map(
                 (st) =>
-                  `<option value="${st.key}" ${ui.appStatusFilter === st.key ? 'selected' : ''}>${esc(st.label)}</option>`
+                  `<option value="${esc(st.key)}" ${ui.appStatusFilter === st.key ? 'selected' : ''}>${esc(st.label)}</option>`
               )
               .join('')}
           </select>
@@ -877,19 +1095,24 @@ function renderApplicationsView(): string {
                   : filtered
                       .map((app) => {
                         const job = getJobById(app.jobId);
-                        const meta = WORKFLOW_STATUSES[app.status];
+                        const wfStages = resolveJobWorkflow(appData, job);
+                        const stage = findWorkflowStage(wfStages, app.status, appData.settings.defaultWorkflow);
+                        const usesCustom = job && !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2;
                         return `
                           <tr class="hover:bg-slate-50">
                             <td class="px-6 py-4">
                               <div class="font-medium text-slate-900">${esc(app.fullName)}</div>
                               <div class="text-xs text-slate-500 mt-0.5"><span class="font-mono">${esc(app.trackingCode)}</span> · ${esc(app.email)}</div>
                             </td>
-                            <td class="px-4 py-4 text-slate-700">${esc(job?.title ?? 'Unknown')}</td>
+                            <td class="px-4 py-4 text-slate-700">
+                              <div>${esc(job?.title ?? 'Unknown')}</div>
+                              ${usesCustom ? '<div class="text-[11px] text-blue-700">Custom Workflow</div>' : ''}
+                            </td>
                             <td class="px-4 py-4 text-xs">
                               <div class="font-mono text-slate-800">${esc(app.mobileNumber)}</div>
                               <div class="${app.mobileVerified ? 'text-emerald-700' : 'text-amber-700'}">${app.mobileVerified ? 'Firebase OTP Verified' : 'Not Verified'}</div>
                             </td>
-                            <td class="px-4 py-4 text-xs font-semibold ${toneTextClass(meta.tone)}">${esc(meta.label)}</td>
+                            <td class="px-4 py-4 text-xs font-semibold ${toneTextClass(getStageTone(stage))}">${esc(stage.label)}</td>
                             <td class="px-6 py-4 text-right whitespace-nowrap space-x-3">
                               <button type="button" data-track-code="${esc(app.trackingCode)}" class="text-xs text-slate-600 hover:text-slate-900 hover:underline">Live Tracker</button>
                               <button type="button" data-open-app="${app.id}" class="text-xs font-medium text-blue-700 hover:underline">Manage Workflow</button>
@@ -914,16 +1137,17 @@ function renderApplicationDetailView(): string {
     return renderApplicationsView();
   }
   const job = getJobById(app.jobId);
-  const meta = WORKFLOW_STATUSES[app.status];
+  const wfStages = resolveJobWorkflow(appData, job);
+  const pipelineStages = getPipelineStages(wfStages);
+  const currentStage = findWorkflowStage(wfStages, app.status, appData.settings.defaultWorkflow);
+  const currentStepIdx = getStageStepIndex(wfStages, app.status);
+  const usesCustom = job && !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2;
   const canUpdate = hasPermission(appData, 'applications.update_status');
   const canApproveOffer = hasPermission(appData, 'applications.approve_offer');
 
-  const allowedTransitions = meta.allowedNext.filter((nextKey) => {
-    if ((nextKey === 'offer_extended' || nextKey === 'hired') && !canApproveOffer) {
-      return false;
-    }
-    return true;
-  });
+  const allowedTransitions = getAllowedTransitions(wfStages, app.status, appData.settings.defaultWorkflow).filter(
+    (nextStage) => !(nextStage.requiresOfferApproval && !canApproveOffer)
+  );
 
   return `
     <div class="space-y-6">
@@ -940,29 +1164,33 @@ function renderApplicationDetailView(): string {
             <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
               <div>
                 <h1 class="font-display text-xl font-bold text-slate-900">${esc(app.fullName)}</h1>
-                <p class="text-sm text-slate-600 mt-0.5">${esc(job?.title ?? 'Unknown Role')} · <span class="font-mono text-xs">${esc(app.trackingCode)}</span></p>
+                <p class="text-sm text-slate-600 mt-0.5">
+                  ${esc(job?.title ?? 'Unknown Role')} · <span class="font-mono text-xs">${esc(app.trackingCode)}</span>
+                  · <span class="text-xs ${usesCustom ? 'text-blue-700 font-medium' : 'text-slate-500'}">${usesCustom ? 'Custom Job Workflow' : 'Default Workflow'}</span>
+                </p>
               </div>
               <div class="text-right">
                 <div class="text-xs text-slate-500">Current Workflow Stage</div>
-                <div class="text-sm font-semibold ${toneTextClass(meta.tone)}">${esc(meta.label)}</div>
+                <div class="text-sm font-semibold ${toneTextClass(getStageTone(currentStage))}">${esc(currentStage.label)}</div>
               </div>
             </div>
 
-            <ol class="grid grid-cols-3 md:grid-cols-6 gap-2 mb-6">
-              ${PIPELINE_STAGES.map((stKey, idx) => {
-                const stMeta = WORKFLOW_STATUSES[stKey];
-                const reached = meta.stepIndex >= idx && meta.stepIndex !== -1;
-                return `
-                  <li class="border rounded-md p-2 text-xs ${
-                    reached
-                      ? 'border-blue-700 bg-blue-50 text-blue-900 font-semibold'
-                      : 'border-slate-200 bg-slate-50 text-slate-500'
-                  }">
-                    <div class="font-mono text-[10px]">0${idx + 1}</div>
-                    <div class="truncate mt-0.5">${esc(stMeta.label)}</div>
-                  </li>
-                `;
-              }).join('')}
+            <ol class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 mb-6">
+              ${pipelineStages
+                .map((st, idx) => {
+                  const reached = currentStepIdx >= idx && currentStepIdx !== -1;
+                  return `
+                    <li class="border rounded-md p-2 text-xs ${
+                      reached
+                        ? 'border-blue-700 bg-blue-50 text-blue-900 font-semibold'
+                        : 'border-slate-200 bg-slate-50 text-slate-500'
+                    }">
+                      <div class="font-mono text-[10px]">${String(idx + 1).padStart(2, '0')}</div>
+                      <div class="truncate mt-0.5">${esc(st.label)}</div>
+                    </li>
+                  `;
+                })
+                .join('')}
             </ol>
 
             <dl class="grid grid-cols-2 gap-4 text-sm">
@@ -1012,7 +1240,7 @@ function renderApplicationDetailView(): string {
             <ol class="space-y-4">
               ${app.history
                 .map((h) => {
-                  const st = WORKFLOW_STATUSES[h.toStatus];
+                  const st = findWorkflowStage(wfStages, h.toStatus, appData.settings.defaultWorkflow);
                   return `
                     <li class="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
                       <div class="flex items-center justify-between text-xs">
@@ -1033,20 +1261,20 @@ function renderApplicationDetailView(): string {
 
         <div class="bg-white border border-slate-200 rounded-lg p-6 h-fit">
           <h2 class="font-display text-base font-semibold text-slate-900">Advance Application Workflow</h2>
-          <p class="text-xs text-slate-500 mt-1 mb-4">Enforced state machine: only valid next stages from <strong>${esc(meta.label)}</strong> are permitted.</p>
+          <p class="text-xs text-slate-500 mt-1 mb-4">Enforced state machine: only valid next stages from <strong>${esc(currentStage.label)}</strong> are permitted.</p>
 
           ${
             !canUpdate
               ? `<div class="p-4 border border-amber-200 bg-amber-50 text-amber-800 text-xs rounded-md">Your current role (${esc(getActiveRole(appData).name)}) has read-only access to applications. Switch role in sidebar to update workflow.</div>`
               : allowedTransitions.length === 0
-                ? `<div class="p-4 border border-slate-200 bg-slate-50 text-slate-600 text-sm rounded-md">This application is in a terminal workflow stage (${esc(meta.label)}).</div>`
+                ? `<div class="p-4 border border-slate-200 bg-slate-50 text-slate-600 text-sm rounded-md">This application is in a terminal workflow stage (${esc(currentStage.label)}).</div>`
                 : `
                   <form id="workflow-transition-form" data-app-id="${app.id}" class="space-y-4">
                     <div>
                       <label class="block text-xs font-medium text-slate-700 mb-1">Transition To Stage</label>
                       <select name="toStatus" required class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
                         ${allowedTransitions
-                          .map((nextKey) => `<option value="${nextKey}">${esc(WORKFLOW_STATUSES[nextKey].label)}</option>`)
+                          .map((nextStage) => `<option value="${esc(nextStage.key)}">${esc(nextStage.label)}</option>`)
                           .join('')}
                       </select>
                     </div>
@@ -1342,6 +1570,25 @@ function renderSettingsView(): string {
         </div>
       </form>
     `;
+  } else if (ui.settingsTab === 'workflow') {
+    tabContent = `
+      <form id="default-workflow-settings-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div class="border-b border-slate-200 pb-4">
+          <h2 class="font-display text-base font-semibold text-slate-900">Default Application Workflow Management</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Define the organization-wide default recruitment workflow applied to all job postings that have <strong>Use Default Workflow</strong> enabled. Individual jobs can override this with a custom workflow.</p>
+        </div>
+
+        ${renderPreviewWorkflowBuilder('default', ui.settingsWorkflowDraft, canManage, 'Reset to System Default')}
+
+        ${
+          canManage
+            ? `<div class="flex justify-end pt-3 border-t border-slate-200">
+                <button type="submit" class="px-5 py-2 ${theme.accentBg} text-white text-sm font-medium rounded-md">Save Default Workflow</button>
+              </div>`
+            : ''
+        }
+      </form>
+    `;
   } else if (ui.settingsTab === 'smtp') {
     tabContent = `
       <form id="settings-smtp-form" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
@@ -1487,6 +1734,7 @@ function renderSettingsView(): string {
 
       <div class="flex flex-wrap items-center gap-1 border-b border-slate-200">
         ${superAdmin ? tabBtn('appearance', 'Appearance') : ''}
+        ${tabBtn('workflow', 'Application Workflow')}
         ${tabBtn('firebase', 'Firebase OTP')}
         ${tabBtn('smtp', 'SMTP Mail')}
         ${tabBtn('redis', 'Redis')}
@@ -2232,7 +2480,10 @@ function renderCareersTrackView(): string {
   const code = ui.trackingCode.trim().toUpperCase();
   const app = appData.applications.find((a) => a.trackingCode.toUpperCase() === code);
   const job = app ? getJobById(app.jobId) : undefined;
-  const meta = app ? WORKFLOW_STATUSES[app.status] : undefined;
+  const wfStages = app ? resolveJobWorkflow(appData, job) : [];
+  const pipelineStages = app ? getPipelineStages(wfStages) : [];
+  const currentStage = app ? findWorkflowStage(wfStages, app.status, appData.settings.defaultWorkflow) : undefined;
+  const currentStepIdx = app ? getStageStepIndex(wfStages, app.status) : -1;
   const theme = getActiveTheme();
   const brand = getCompanyName();
 
@@ -2265,7 +2516,7 @@ function renderCareersTrackView(): string {
         </div>
 
         ${
-          app && meta
+          app && currentStage
             ? `
           <div class="bg-white border border-slate-200 rounded-lg p-6 space-y-6">
             <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
@@ -2276,24 +2527,25 @@ function renderCareersTrackView(): string {
               </div>
               <div class="text-right">
                 <div class="text-xs text-slate-500">Current Stage</div>
-                <div class="text-base font-semibold ${toneTextClass(meta.tone)}">${esc(meta.label)}</div>
+                <div class="text-base font-semibold ${toneTextClass(getStageTone(currentStage))}">${esc(currentStage.label)}</div>
                 <div class="text-xs text-slate-500 mt-0.5">Live synced with HR workflow</div>
               </div>
             </div>
 
             <ol class="grid grid-cols-2 md:grid-cols-6 gap-2">
-              ${PIPELINE_STAGES.map((stKey, idx) => {
-                const st = WORKFLOW_STATUSES[stKey];
-                const done = meta.stepIndex >= idx && meta.stepIndex !== -1;
-                return `
-                  <li class="border rounded-md p-2.5 text-xs ${
-                    done ? `${theme.accentSoft} font-semibold` : 'border-slate-200 bg-slate-50 text-slate-500'
-                  }">
-                    <div class="font-mono text-[10px]">0${idx + 1}</div>
-                    <div class="mt-0.5 leading-snug">${esc(st.label)}</div>
-                  </li>
-                `;
-              }).join('')}
+              ${pipelineStages
+                .map((st, idx) => {
+                  const done = currentStepIdx >= idx && currentStepIdx !== -1;
+                  return `
+                    <li class="border rounded-md p-2.5 text-xs ${
+                      done ? `${theme.accentSoft} font-semibold` : 'border-slate-200 bg-slate-50 text-slate-500'
+                    }">
+                      <div class="font-mono text-[10px]">${String(idx + 1).padStart(2, '0')}</div>
+                      <div class="mt-0.5 leading-snug">${esc(st.label)}</div>
+                    </li>
+                  `;
+                })
+                .join('')}
             </ol>
 
             ${
@@ -2310,17 +2562,18 @@ function renderCareersTrackView(): string {
               <ul class="divide-y divide-slate-200 border border-slate-200 rounded-md">
                 ${app.history
                   .filter((h) => h.visibleToCandidate)
-                  .map(
-                    (h) => `
-                    <li class="p-4">
-                      <div class="flex items-center justify-between text-xs">
-                        <span class="font-semibold text-slate-900">${esc(WORKFLOW_STATUSES[h.toStatus].label)}</span>
-                        <span class="font-mono text-slate-500 tabular-nums">${esc(h.timestamp)}</span>
-                      </div>
-                      <p class="text-sm text-slate-600 mt-1">${esc(h.notes)}</p>
-                    </li>
-                  `
-                  )
+                  .map((h) => {
+                    const st = findWorkflowStage(wfStages, h.toStatus, appData.settings.defaultWorkflow);
+                    return `
+                      <li class="p-4">
+                        <div class="flex items-center justify-between text-xs">
+                          <span class="font-semibold text-slate-900">${esc(st.label)}</span>
+                          <span class="font-mono text-slate-500 tabular-nums">${esc(h.timestamp)}</span>
+                        </div>
+                        <p class="text-sm text-slate-600 mt-1">${esc(h.notes)}</p>
+                      </li>
+                    `;
+                  })
                   .join('')}
               </ul>
             </div>
@@ -2542,10 +2795,74 @@ document.addEventListener('click', (event) => {
       showToast('Only Super Admins can manage Settings > Appearance.', 'error');
       return;
     }
+    if (tab === 'workflow') {
+      ui.settingsWorkflowDraft = cloneWorkflowStages(appData.settings.defaultWorkflow);
+    }
     ui.view = 'settings';
     ui.settingsTab = tab;
     render();
     return;
+  }
+
+  const wfActionEl = target.closest<HTMLElement>('[data-wf-action]');
+  if (wfActionEl) {
+    const wfTarget = wfActionEl.dataset.wfTarget as 'default' | 'job';
+    const wfAction = wfActionEl.dataset.wfAction;
+    const wfIndex = Number(wfActionEl.dataset.wfIndex ?? -1);
+    const list = getWorkflowDraft(wfTarget);
+    let mutated = false;
+
+    if (wfAction === 'add') {
+      const insertAt = list.findIndex((s) => s.type === 'hired' || s.type === 'exit');
+      const newStage: WorkflowStage = {
+        key: `custom_stage_${list.length + 1}`,
+        label: 'New Stage',
+        description: 'Candidate is progressing through this stage.',
+        type: 'pipeline',
+        isTerminal: false,
+        isNegative: false,
+        requiresInterview: false,
+        requiresOfferApproval: false,
+      };
+      if (insertAt === -1) {
+        list.push(newStage);
+      } else {
+        list.splice(insertAt, 0, newStage);
+      }
+      mutated = true;
+    } else if (wfAction === 'up' && wfIndex > 0 && wfIndex < list.length) {
+      const tmp = list[wfIndex - 1];
+      list[wfIndex - 1] = list[wfIndex];
+      list[wfIndex] = tmp;
+      mutated = true;
+    } else if (wfAction === 'down' && wfIndex >= 0 && wfIndex < list.length - 1) {
+      const tmp = list[wfIndex + 1];
+      list[wfIndex + 1] = list[wfIndex];
+      list[wfIndex] = tmp;
+      mutated = true;
+    } else if (wfAction === 'remove' && wfIndex >= 0 && wfIndex < list.length && list.length > 2) {
+      list.splice(wfIndex, 1);
+      mutated = true;
+    } else if (wfAction === 'reset') {
+      if (wfTarget === 'default') {
+        ui.settingsWorkflowDraft = cloneWorkflowStages(SYSTEM_DEFAULT_WORKFLOW);
+      } else {
+        ui.jobWorkflowDraft = cloneWorkflowStages(appData.settings.defaultWorkflow);
+      }
+      mutated = true;
+    }
+
+    if (mutated) {
+      const container = document.querySelector(`[data-wf-builder="${wfTarget}"]`);
+      if (container) {
+        const canEdit = wfTarget === 'default' ? hasPermission(appData, 'settings.manage') : true;
+        const resetLabel = wfTarget === 'default' ? 'Reset to System Default' : 'Copy from Default Workflow';
+        container.outerHTML = renderPreviewWorkflowBuilder(wfTarget, getWorkflowDraft(wfTarget), canEdit, resetLabel);
+      } else {
+        render();
+      }
+      return;
+    }
   }
 
   const installerEl = target.closest<HTMLElement>('[data-installer-goto]');
@@ -2612,7 +2929,15 @@ document.addEventListener('click', (event) => {
 
   const editJobEl = target.closest<HTMLElement>('[data-edit-job]');
   if (editJobEl) {
-    ui.editingJobId = Number(editJobEl.dataset.editJob);
+    const jobId = Number(editJobEl.dataset.editJob);
+    const job = getJobById(jobId);
+    ui.editingJobId = jobId;
+    ui.jobUseDefaultWorkflow = job ? job.useDefaultWorkflow : true;
+    ui.jobWorkflowDraft = cloneWorkflowStages(
+      job && !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2
+        ? job.customWorkflow
+        : appData.settings.defaultWorkflow
+    );
     ui.view = 'job_form';
     render();
     return;
@@ -2702,6 +3027,8 @@ document.addEventListener('click', (event) => {
     const action = actionEl.dataset.action;
     if (action === 'new-job') {
       ui.editingJobId = null;
+      ui.jobUseDefaultWorkflow = true;
+      ui.jobWorkflowDraft = cloneWorkflowStages(appData.settings.defaultWorkflow);
       ui.view = 'job_form';
       render();
     } else if (action === 'new-role') {
@@ -2832,6 +3159,9 @@ document.addEventListener('click', (event) => {
     } else if (action === 'reset-demo') {
       appData = createInitialData();
       saveAppData(appData);
+      ui.settingsWorkflowDraft = cloneWorkflowStages(appData.settings.defaultWorkflow);
+      ui.jobUseDefaultWorkflow = true;
+      ui.jobWorkflowDraft = cloneWorkflowStages(appData.settings.defaultWorkflow);
       showToast('Preview data reset to initial seeded state.', 'info');
     }
   }
@@ -2866,6 +3196,36 @@ document.addEventListener('change', (event) => {
       if (statusBox) {
         statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
         statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
+      }
+    }
+  } else if (target.id === 'preview-use-default-workflow') {
+    const checked = (target as HTMLInputElement).checked;
+    ui.jobUseDefaultWorkflow = checked;
+    const defaultBox = document.getElementById('preview-job-default-workflow-box');
+    const customBox = document.getElementById('preview-job-custom-workflow-box');
+    if (checked) {
+      defaultBox?.classList.remove('hidden');
+      customBox?.classList.add('hidden');
+    } else {
+      defaultBox?.classList.add('hidden');
+      customBox?.classList.remove('hidden');
+    }
+  } else if (target.hasAttribute('data-wf-field')) {
+    const wfTarget = target.getAttribute('data-wf-target') as 'default' | 'job';
+    const wfIndex = Number(target.getAttribute('data-wf-index') ?? -1);
+    const field = target.getAttribute('data-wf-field');
+    const stage = getWorkflowDraft(wfTarget)[wfIndex];
+    if (stage) {
+      if (field === 'type') {
+        const val = (target as HTMLSelectElement).value as WorkflowStageType;
+        stage.type = val;
+        stage.isTerminal = val === 'hired' || val === 'exit';
+        stage.isNegative = val === 'exit';
+        syncWorkflowPreviewBar(wfTarget);
+      } else if (field === 'requiresInterview') {
+        stage.requiresInterview = (target as HTMLInputElement).checked;
+      } else if (field === 'requiresOfferApproval') {
+        stage.requiresOfferApproval = (target as HTMLInputElement).checked;
       }
     }
   } else if (target.hasAttribute('data-install-smtp-field')) {
@@ -2918,6 +3278,21 @@ document.addEventListener('input', (event) => {
       statusBox.textContent = 'SMTP details changed. Please send a new test email before saving.';
       statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
     }
+  } else if (target.hasAttribute('data-wf-field')) {
+    const wfTarget = target.getAttribute('data-wf-target') as 'default' | 'job';
+    const wfIndex = Number(target.getAttribute('data-wf-index') ?? -1);
+    const field = target.getAttribute('data-wf-field');
+    const stage = getWorkflowDraft(wfTarget)[wfIndex];
+    if (stage) {
+      if (field === 'label') {
+        stage.label = target.value;
+        const heading = document.querySelector(`[data-wf-heading="${wfTarget}-${wfIndex}"]`);
+        if (heading) heading.textContent = target.value.trim() || `Stage ${wfIndex + 1}`;
+        syncWorkflowPreviewBar(wfTarget);
+      } else if (field === 'description') {
+        stage.description = target.value;
+      }
+    }
   } else if (target.hasAttribute('data-install-smtp-field') && ui.installSmtpTested) {
     ui.installSmtpTested = false;
     const saveBtn = document.getElementById('preview-install-smtp-save') as HTMLButtonElement | null;
@@ -2937,6 +3312,18 @@ document.addEventListener('submit', (event) => {
   const fd = new FormData(form);
 
   if (form.id === 'job-editor-form') {
+    const useDefaultWorkflow = ui.jobUseDefaultWorkflow;
+    let customWorkflow: WorkflowStage[] | null = null;
+
+    if (!useDefaultWorkflow) {
+      const normalized = normalizeWorkflowStages(ui.jobWorkflowDraft);
+      if (getPipelineStages(normalized).length < 2) {
+        showToast('Custom workflow must include at least 2 active/final pipeline stages.', 'error');
+        return;
+      }
+      customWorkflow = normalized;
+    }
+
     const payload = {
       title: String(fd.get('title') ?? '').trim(),
       department: String(fd.get('department') ?? '').trim(),
@@ -2949,6 +3336,8 @@ document.addEventListener('submit', (event) => {
       summary: String(fd.get('summary') ?? '').trim(),
       description: String(fd.get('description') ?? '').trim(),
       requirements: String(fd.get('requirements') ?? '').trim(),
+      useDefaultWorkflow,
+      customWorkflow,
     };
 
     if (ui.editingJobId) {
@@ -2956,7 +3345,9 @@ document.addEventListener('submit', (event) => {
       if (existing) Object.assign(existing, payload);
       saveAppData(appData);
       ui.view = 'jobs';
-      showToast(`Updated job "${payload.title}".`);
+      showToast(
+        `Updated job "${payload.title}" (${useDefaultWorkflow ? 'Default Workflow' : `Custom Workflow · ${getPipelineStages(customWorkflow!).length} stages`}).`
+      );
     } else {
       const nextId = Math.max(0, ...appData.jobs.map((j) => j.id)) + 1;
       appData.jobs.unshift({
@@ -2967,7 +3358,9 @@ document.addEventListener('submit', (event) => {
       });
       saveAppData(appData);
       ui.view = 'jobs';
-      showToast(`Published job opening "${payload.title}".`);
+      showToast(
+        `Published job opening "${payload.title}" (${useDefaultWorkflow ? 'Default Workflow' : `Custom Workflow · ${getPipelineStages(customWorkflow!).length} stages`}).`
+      );
     }
     return;
   }
@@ -3017,17 +3410,25 @@ document.addEventListener('submit', (event) => {
     const app = appData.applications.find((a) => a.id === appId);
     if (!app) return;
 
+    const job = getJobById(app.jobId);
+    const wfStages = resolveJobWorkflow(appData, job);
     const toStatus = String(fd.get('toStatus') ?? '') as ApplicationStatusKey;
-    const notes = String(fd.get('notes') ?? '').trim() || WORKFLOW_STATUSES[toStatus].description;
+    const allowed = getAllowedTransitions(wfStages, app.status, appData.settings.defaultWorkflow);
+    const targetStage = allowed.find((s) => s.key === toStatus);
+    if (!targetStage) {
+      showToast('Invalid workflow transition for this job workflow.', 'error');
+      return;
+    }
+
+    if (targetStage.requiresOfferApproval && !hasPermission(appData, 'applications.approve_offer')) {
+      showToast('Your current role does not have offer-approval permission for this stage.', 'error');
+      return;
+    }
+
+    const notes = String(fd.get('notes') ?? '').trim() || targetStage.description || `Moved to ${targetStage.label}.`;
     const interviewAt = String(fd.get('interviewAt') ?? '').trim();
     const interviewLocation = String(fd.get('interviewLocation') ?? '').trim();
     const visibleToCandidate = fd.get('visibleToCandidate') !== null;
-
-    const allowed = WORKFLOW_STATUSES[app.status].allowedNext;
-    if (!allowed.includes(toStatus)) {
-      showToast('Invalid workflow transition.', 'error');
-      return;
-    }
 
     const previous = app.status;
     app.status = toStatus;
@@ -3044,12 +3445,14 @@ document.addEventListener('submit', (event) => {
     });
 
     saveAppData(appData);
-    showToast(`Application ${app.trackingCode} moved to ${WORKFLOW_STATUSES[toStatus].label}. Real-time tracker updated.`);
+    showToast(`Application ${app.trackingCode} moved to ${targetStage.label}. Real-time tracker updated.`);
     return;
   }
 
   if (form.id === 'candidate-apply-form') {
     const jobId = Number(form.dataset.jobId);
+    const job = getJobById(jobId);
+    const initialStage = getInitialStage(resolveJobWorkflow(appData, job));
     const otpRequired = appData.settings.firebase.otpEnabled;
     const countryCode = String(fd.get('countryCode') ?? '+91').trim();
     const localMobile = String(fd.get('localMobileNumber') ?? '').trim();
@@ -3087,12 +3490,12 @@ document.addEventListener('submit', (event) => {
       expectedSalary: '',
       portfolioUrl: String(fd.get('portfolioUrl') ?? '').trim(),
       coverLetter: String(fd.get('coverLetter') ?? '').trim(),
-      status: 'applied',
+      status: initialStage.key,
       createdAt: new Date().toISOString().slice(0, 10),
       history: [
         {
           fromStatus: null,
-          toStatus: 'applied',
+          toStatus: initialStage.key,
           notes: otpRequired || mobileIsVerified
             ? 'Application submitted with verified mobile number.'
             : 'Application submitted via public careers portal.',
@@ -3123,6 +3526,19 @@ document.addEventListener('submit', (event) => {
   if (form.id === 'track-lookup-form') {
     ui.trackingCode = String(fd.get('code') ?? '').trim().toUpperCase();
     render();
+    return;
+  }
+
+  if (form.id === 'default-workflow-settings-form') {
+    const normalized = normalizeWorkflowStages(ui.settingsWorkflowDraft);
+    if (getPipelineStages(normalized).length < 2) {
+      showToast('Default workflow must include at least 2 active/final pipeline stages.', 'error');
+      return;
+    }
+    appData.settings.defaultWorkflow = normalized;
+    ui.settingsWorkflowDraft = cloneWorkflowStages(normalized);
+    saveAppData(appData);
+    showToast(`Default application workflow saved (${getPipelineStages(normalized).length} pipeline stages).`);
     return;
   }
 

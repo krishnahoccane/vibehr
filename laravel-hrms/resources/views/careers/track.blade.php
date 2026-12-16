@@ -24,20 +24,20 @@
                 </div>
                 <div class="text-right">
                     <div class="text-xs text-slate-500">Current Stage</div>
-                    <div id="live-status-label" class="text-base font-semibold text-blue-700">{{ $application->status->label() }}</div>
+                    <div id="live-status-label" class="text-base font-semibold text-blue-700">{{ $application->statusLabel() }}</div>
                     <div id="live-updated-at" class="font-mono text-[11px] text-slate-400 mt-0.5">Live sync enabled</div>
                 </div>
             </div>
 
-            <ol id="workflow-stepper" class="grid grid-cols-2 md:grid-cols-6 gap-2">
+            <ol id="workflow-stepper" class="grid grid-cols-2 md:grid-cols-{{ min(max(count($stages), 2), 6) }} gap-2">
                 @foreach($stages as $idx => $stage)
                     @php
-                        $currentIdx = $application->status->stepIndex();
+                        $currentIdx = $application->stepIndex();
                         $done = $currentIdx >= $idx && $currentIdx !== -1;
                     @endphp
                     <li data-stage-index="{{ $idx }}" class="border rounded-md p-2.5 text-xs {{ $done ? 'border-blue-700 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-500' }}">
                         <div class="font-mono text-[10px]">0{{ $idx + 1 }}</div>
-                        <div class="mt-0.5 leading-snug">{{ $stage->label() }}</div>
+                        <div class="mt-0.5 leading-snug">{{ $stage['label'] }}</div>
                     </li>
                 @endforeach
             </ol>
@@ -48,7 +48,7 @@
                     @foreach($application->statusHistories as $item)
                         <li class="p-4">
                             <div class="flex items-center justify-between text-xs">
-                                <span class="font-semibold text-slate-900">{{ \App\Enums\ApplicationStatus::from($item->to_status)->label() }}</span>
+                                <span class="font-semibold text-slate-900">{{ $application->stageLabelFor($item->to_status) }}</span>
                                 <span class="font-mono text-slate-500">{{ $item->created_at->format('M d, Y H:i') }}</span>
                             </div>
                             <p class="text-sm text-slate-600 mt-1">{{ $item->notes }}</p>

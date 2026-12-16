@@ -1,18 +1,23 @@
-export type ApplicationStatusKey =
-  | 'applied'
-  | 'screening'
-  | 'interview_scheduled'
-  | 'technical_round'
-  | 'offer_extended'
-  | 'hired'
-  | 'rejected'
-  | 'withdrawn';
+export type ApplicationStatusKey = string;
 
-export interface StatusMeta {
-  key: ApplicationStatusKey;
+export type WorkflowStageType = 'pipeline' | 'hired' | 'exit';
+
+export interface WorkflowStage {
+  key: string;
   label: string;
   description: string;
-  allowedNext: ApplicationStatusKey[];
+  type: WorkflowStageType;
+  isTerminal: boolean;
+  isNegative: boolean;
+  requiresInterview: boolean;
+  requiresOfferApproval: boolean;
+}
+
+export interface StatusMeta {
+  key: string;
+  label: string;
+  description: string;
+  allowedNext: string[];
   stepIndex: number;
   tone: 'neutral' | 'info' | 'warning' | 'success' | 'danger';
 }
@@ -84,7 +89,7 @@ export const WORKFLOW_STATUSES: Record<ApplicationStatusKey, StatusMeta> = {
   },
 };
 
-export const PIPELINE_STAGES: ApplicationStatusKey[] = [
+export const PIPELINE_STAGES: string[] = [
   'applied',
   'screening',
   'interview_scheduled',
@@ -92,6 +97,158 @@ export const PIPELINE_STAGES: ApplicationStatusKey[] = [
   'offer_extended',
   'hired',
 ];
+
+export const SYSTEM_DEFAULT_WORKFLOW: WorkflowStage[] = [
+  {
+    key: 'applied',
+    label: 'Applied',
+    description: 'Application received and queued for initial recruiter review.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  },
+  {
+    key: 'screening',
+    label: 'HR Screening',
+    description: 'Recruiter is evaluating qualifications and role fit.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  },
+  {
+    key: 'interview_scheduled',
+    label: 'Interview Scheduled',
+    description: 'Initial hiring interview has been scheduled with the panel.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: true,
+    requiresOfferApproval: false,
+  },
+  {
+    key: 'technical_round',
+    label: 'Technical Assessment',
+    description: 'Candidate is completing technical or functional domain assessment.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  },
+  {
+    key: 'offer_extended',
+    label: 'Offer Extended',
+    description: 'Formal compensation and employment offer has been issued.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: true,
+  },
+  {
+    key: 'hired',
+    label: 'Hired',
+    description: 'Offer accepted and candidate onboarded.',
+    type: 'hired',
+    isTerminal: true,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: true,
+  },
+  {
+    key: 'rejected',
+    label: 'Rejected',
+    description: 'Application did not advance to the next stage.',
+    type: 'exit',
+    isTerminal: true,
+    isNegative: true,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  },
+  {
+    key: 'withdrawn',
+    label: 'Withdrawn',
+    description: 'Candidate withdrew from the hiring process.',
+    type: 'exit',
+    isTerminal: true,
+    isNegative: true,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  },
+];
+
+export function cloneWorkflowStages(stages: WorkflowStage[]): WorkflowStage[] {
+  return stages.map((s) => ({ ...s }));
+}
+
+export function slugifyStageKey(label: string, fallbackIndex: number): string {
+  const slug = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return slug || `stage_${fallbackIndex + 1}`;
+}
+
+export function normalizeWorkflowStages(raw: WorkflowStage[]): WorkflowStage[] {
+  const result: WorkflowStage[] = [];
+  const usedKeys = new Set<string>();
+
+  for (let i = 0; i < raw.length; i++) {
+    const st = raw[i];
+    const label = String(st.label ?? '').trim();
+    if (!label) continue;
+
+    const baseKey = slugifyStageKey(st.key?.trim() ? st.key : label, result.length);
+    let key = baseKey;
+    let suffix = 2;
+    while (usedKeys.has(key)) {
+      key = `${baseKey}_${suffix}`;
+      suffix++;
+    }
+    usedKeys.add(key);
+
+    const type: WorkflowStageType =
+      st.type === 'hired' || st.type === 'exit' || st.type === 'pipeline'
+        ? st.type
+        : st.isNegative
+          ? 'exit'
+          : st.isTerminal
+            ? 'hired'
+            : 'pipeline';
+
+    result.push({
+      key,
+      label: label.slice(0, 80),
+      description: String(st.description ?? '').trim().slice(0, 260),
+      type,
+      isTerminal: type === 'hired' || type === 'exit',
+      isNegative: type === 'exit',
+      requiresInterview: Boolean(st.requiresInterview),
+      requiresOfferApproval: Boolean(st.requiresOfferApproval),
+    });
+  }
+
+  const pipelineIndices: number[] = [];
+  let hasHired = false;
+  result.forEach((st, idx) => {
+    if (!st.isNegative) {
+      pipelineIndices.push(idx);
+      if (st.isTerminal) hasHired = true;
+    }
+  });
+  if (!hasHired && pipelineIndices.length >= 2) {
+    const lastIdx = pipelineIndices[pipelineIndices.length - 1];
+    result[lastIdx].type = 'hired';
+    result[lastIdx].isTerminal = true;
+  }
+
+  return result;
+}
 
 export interface PermissionItem {
   slug: string;
@@ -143,6 +300,8 @@ export interface JobRecord {
   description: string;
   requirements: string;
   status: 'active' | 'inactive';
+  useDefaultWorkflow: boolean;
+  customWorkflow: WorkflowStage[] | null;
   createdAt: string;
 }
 
@@ -357,6 +516,7 @@ export interface SystemSettings {
     name: string;
     email: string;
   };
+  defaultWorkflow: WorkflowStage[];
 }
 
 export interface AppData {
@@ -419,6 +579,7 @@ export function createInitialData(): AppData {
         name: 'Elena Vance',
         email: 'admin@company.com',
       },
+      defaultWorkflow: cloneWorkflowStages(SYSTEM_DEFAULT_WORKFLOW),
     },
     roles: [
       {
@@ -495,6 +656,8 @@ export function createInitialData(): AppData {
         description: 'Lead database schema design, Eloquent query optimization, queue architecture, and clean Blade web modules for our internal operations suite.',
         requirements: '5+ years PHP & Laravel experience\nDeep MySQL indexing and transaction tuning\nRedis caching and queue worker design\nStrong automated testing discipline with PHPUnit',
         status: 'active',
+        useDefaultWorkflow: true,
+        customWorkflow: null,
         createdAt: '2026-11-28',
       },
       {
@@ -511,6 +674,8 @@ export function createInitialData(): AppData {
         description: 'Own full-cycle recruitment coordination, HRIS data hygiene, employee relations, and compensation benchmarking across technical and commercial departments.',
         requirements: '3+ years HRBP or People Operations experience\nHands-on experience with recruitment workflow compliance\nClear written communication and stakeholder alignment',
         status: 'active',
+        useDefaultWorkflow: true,
+        customWorkflow: null,
         createdAt: '2026-12-01',
       },
       {
@@ -527,6 +692,8 @@ export function createInitialData(): AppData {
         description: 'Manage production MySQL clusters, backup verification drills, slow-query remediation, and capacity planning across multi-region deployments.',
         requirements: '4+ years production MySQL 8 administration\nInnoDB internals, replication topologies, and Point-in-Time recovery\nLinux performance profiling and Terraform automation',
         status: 'active',
+        useDefaultWorkflow: true,
+        customWorkflow: null,
         createdAt: '2026-12-04',
       },
       {
@@ -543,6 +710,8 @@ export function createInitialData(): AppData {
         description: 'Manage end-to-end discovery, security review coordination, and multi-year contract negotiation with VP and C-level buyers.',
         requirements: '4+ years B2B SaaS closing experience\nConsistent quota attainment above 110%\nConsultative pipeline management',
         status: 'inactive',
+        useDefaultWorkflow: true,
+        customWorkflow: null,
         createdAt: '2026-11-12',
       },
     ],
@@ -741,6 +910,14 @@ export function loadAppData(): AppData {
     if (!parsed.roles || !parsed.jobs || !parsed.applications || !parsed.settings) {
       return createInitialData();
     }
+    if (!Array.isArray(parsed.settings.defaultWorkflow) || parsed.settings.defaultWorkflow.length < 2) {
+      parsed.settings.defaultWorkflow = cloneWorkflowStages(SYSTEM_DEFAULT_WORKFLOW);
+    }
+    parsed.jobs = parsed.jobs.map((job) => ({
+      ...job,
+      useDefaultWorkflow: job.useDefaultWorkflow ?? true,
+      customWorkflow: Array.isArray(job.customWorkflow) ? job.customWorkflow : null,
+    }));
     return parsed;
   } catch {
     return createInitialData();
@@ -763,4 +940,124 @@ export function hasPermission(data: AppData, slug: string): boolean {
   const role = getActiveRole(data);
   if (role.slug === 'super-admin') return true;
   return role.permissions.includes(slug);
+}
+
+export function resolveJobWorkflow(data: AppData, job?: JobRecord): WorkflowStage[] {
+  if (job && !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2) {
+    return job.customWorkflow;
+  }
+  return data.settings.defaultWorkflow.length >= 2
+    ? data.settings.defaultWorkflow
+    : SYSTEM_DEFAULT_WORKFLOW;
+}
+
+export function getPipelineStages(stages: WorkflowStage[]): WorkflowStage[] {
+  return stages.filter((s) => !s.isNegative);
+}
+
+export function getExitStages(stages: WorkflowStage[]): WorkflowStage[] {
+  return stages.filter((s) => s.isNegative);
+}
+
+export function getInitialStage(stages: WorkflowStage[]): WorkflowStage {
+  const pipeline = getPipelineStages(stages);
+  return pipeline[0] ?? stages[0] ?? SYSTEM_DEFAULT_WORKFLOW[0];
+}
+
+export function findWorkflowStage(
+  stages: WorkflowStage[],
+  statusKey: string,
+  defaultWorkflow: WorkflowStage[] = SYSTEM_DEFAULT_WORKFLOW
+): WorkflowStage {
+  const inJob = stages.find((s) => s.key === statusKey);
+  if (inJob) return inJob;
+
+  const inDefault = defaultWorkflow.find((s) => s.key === statusKey);
+  if (inDefault) return inDefault;
+
+  const fallback = WORKFLOW_STATUSES[statusKey];
+  if (fallback) {
+    const isNeg = statusKey === 'rejected' || statusKey === 'withdrawn';
+    const isHired = statusKey === 'hired';
+    return {
+      key: fallback.key,
+      label: fallback.label,
+      description: fallback.description,
+      type: isNeg ? 'exit' : isHired ? 'hired' : 'pipeline',
+      isTerminal: isNeg || isHired,
+      isNegative: isNeg,
+      requiresInterview: statusKey === 'interview_scheduled',
+      requiresOfferApproval: statusKey === 'offer_extended' || isHired,
+    };
+  }
+
+  return {
+    key: statusKey,
+    label: statusKey.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    description: 'Workflow stage updated.',
+    type: 'pipeline',
+    isTerminal: false,
+    isNegative: false,
+    requiresInterview: false,
+    requiresOfferApproval: false,
+  };
+}
+
+export function getStageStepIndex(stages: WorkflowStage[], statusKey: string): number {
+  return getPipelineStages(stages).findIndex((s) => s.key === statusKey);
+}
+
+export function getAllowedTransitions(
+  stages: WorkflowStage[],
+  currentKey: string,
+  defaultWorkflow: WorkflowStage[] = SYSTEM_DEFAULT_WORKFLOW
+): WorkflowStage[] {
+  const current = findWorkflowStage(stages, currentKey, defaultWorkflow);
+  if (current.isTerminal) return [];
+
+  const pipeline = getPipelineStages(stages);
+  const exits = getExitStages(stages);
+  const idx = getStageStepIndex(stages, currentKey);
+  const next: WorkflowStage[] = [];
+
+  if (idx === -1) {
+    pipeline.forEach((st) => {
+      if (st.key !== currentKey) next.push(st);
+    });
+  } else if (pipeline[idx + 1]) {
+    next.push(pipeline[idx + 1]);
+  }
+
+  exits.forEach((exitStage) => {
+    if (exitStage.key !== currentKey) next.push(exitStage);
+  });
+
+  return next;
+}
+
+export function getStageTone(stage: WorkflowStage): StatusMeta['tone'] {
+  if (stage.type === 'hired') return 'success';
+  if (stage.type === 'exit') return stage.key === 'withdrawn' ? 'neutral' : 'danger';
+  if (stage.requiresInterview) return 'warning';
+  if (stage.requiresOfferApproval) return 'info';
+  return 'info';
+}
+
+export function getAllDistinctStageOptions(data: AppData): Array<{ key: string; label: string }> {
+  const map = new Map<string, string>();
+  data.settings.defaultWorkflow.forEach((s) => map.set(s.key, s.label));
+  data.jobs.forEach((j) => {
+    if (!j.useDefaultWorkflow && Array.isArray(j.customWorkflow)) {
+      j.customWorkflow.forEach((s) => {
+        if (!map.has(s.key)) map.set(s.key, s.label);
+      });
+    }
+  });
+  data.applications.forEach((a) => {
+    if (!map.has(a.status)) {
+      const stage = findWorkflowStage(resolveJobWorkflow(data, data.jobs.find((j) => j.id === a.jobId)), a.status, data.settings.defaultWorkflow);
+      map.set(stage.key, stage.label);
+    }
+  });
+  return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
 }

@@ -2,8 +2,24 @@
 @section('title', ($job->exists ? 'Edit Job' : 'Create Job') . ' — ' . $branding['company_name'])
 @section('breadcrumb', $branding['company_name'] . ' / Jobs / ' . ($job->exists ? $job->code : 'Create'))
 
+@php
+    $useDefaultWorkflow = old(
+        'use_default_workflow',
+        $job->exists ? ($job->use_default_workflow ? '1' : '0') : '1'
+    ) == '1';
+
+    $oldCustomJson = old('custom_workflow_json');
+    $initialJobStages = $jobWorkflowStages;
+    if (is_string($oldCustomJson) && $oldCustomJson !== '') {
+        $parsedOld = json_decode($oldCustomJson, true);
+        if (is_array($parsedOld) && count($parsedOld) > 0) {
+            $initialJobStages = $parsedOld;
+        }
+    }
+@endphp
+
 @section('content')
-<div class="max-w-3xl">
+<div class="max-w-4xl">
     <h1 class="font-display text-2xl font-bold text-slate-900 mb-6">{{ $job->exists ? "Edit {$job->title}" : 'Create Job Opening' }}</h1>
 
     <form method="POST" action="{{ $job->exists ? route('admin.jobs.update', $job) : route('admin.jobs.store') }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
@@ -15,7 +31,7 @@
             <input type="text" name="title" value="{{ old('title', $job->title) }}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
                 <label class="block text-xs font-medium text-slate-700 mb-1">Department</label>
                 <input type="text" name="department" value="{{ old('department', $job->department) }}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
@@ -26,7 +42,7 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-4 gap-4">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div>
                 <label class="block text-xs font-medium text-slate-700 mb-1">Employment Type</label>
                 <select name="employment_type" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
@@ -56,7 +72,7 @@
             </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
                 <label class="block text-xs font-medium text-slate-700 mb-1">Salary Range (Optional)</label>
                 <input type="text" name="salary_range" value="{{ old('salary_range', $job->salary_range) }}" placeholder="$95,000 - $125,000" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
@@ -82,12 +98,97 @@
             <textarea name="requirements" rows="4" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ old('requirements', $job->requirements) }}</textarea>
         </div>
 
+        {{-- Per-Job Application Workflow Configuration --}}
+        <div class="pt-5 border-t border-slate-200 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <h2 class="font-display text-base font-semibold text-slate-900">Application Workflow</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Use the company default workflow or disable it to design a custom hiring pipeline for this job posting.</p>
+                </div>
+                <label class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-md border border-slate-200 bg-slate-50 cursor-pointer select-none">
+                    <input type="hidden" name="use_default_workflow" value="0">
+                    <input type="checkbox" id="use-default-workflow-toggle" name="use_default_workflow" value="1" {{ $useDefaultWorkflow ? 'checked' : '' }} class="rounded border-slate-300 text-blue-700">
+                    <span class="text-xs font-semibold text-slate-800">Use Default Workflow</span>
+                </label>
+            </div>
+
+            {{-- Default Workflow Preview (shown when enabled) --}}
+            <div id="default-workflow-preview-panel" class="{{ $useDefaultWorkflow ? '' : 'hidden' }} rounded-md border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-medium text-slate-700">Inheriting Default Application Workflow</span>
+                    @if(auth()->user()->hasPermission('settings.view'))
+                        <a href="{{ route('admin.settings.index', ['tab' => 'workflow']) }}" class="text-xs font-medium hrms-accent-text hover:underline">Manage Default Workflow in Settings &rarr;</a>
+                    @endif
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                    @php
+                        $defaultPipeline = array_values(array_filter($defaultWorkflow, fn ($s) => empty($s['is_negative'])));
+                        $defaultExits = array_values(array_filter($defaultWorkflow, fn ($s) => ! empty($s['is_negative'])));
+                    @endphp
+                    @foreach($defaultPipeline as $idx => $stage)
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-xs font-medium {{ ! empty($stage['is_terminal']) ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-slate-300 bg-white text-slate-800' }}">
+                            <span class="font-mono text-[10px] opacity-60">0{{ $idx + 1 }}</span>
+                            <span>{{ $stage['label'] }}</span>
+                        </span>
+                        @if($idx < count($defaultPipeline) - 1)
+                            <span class="text-slate-400 text-xs">&rarr;</span>
+                        @endif
+                    @endforeach
+                </div>
+                @if(count($defaultExits) > 0)
+                    <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200/70">
+                        <span class="text-[11px] text-slate-500">Exit outcomes:</span>
+                        @foreach($defaultExits as $exitStage)
+                            <span class="inline-flex items-center px-2 py-0.5 rounded border border-red-200 bg-red-50 text-red-700 text-[11px] font-medium">{{ $exitStage['label'] }}</span>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+
+            {{-- Custom Job Workflow Builder (shown when default toggle is disabled) --}}
+            <div id="custom-workflow-editor-panel" class="{{ $useDefaultWorkflow ? 'hidden' : '' }} rounded-md border border-blue-200 bg-blue-50/20 p-4 space-y-3">
+                <div>
+                    <div class="text-xs font-semibold text-slate-900">Custom Workflow for This Job</div>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Add, rename, reorder, or remove stages. Only applications for this job posting will use this custom workflow.</p>
+                </div>
+
+                @include('partials.workflow-builder', [
+                    'builderId' => 'job-workflow-builder',
+                    'inputName' => 'custom_workflow_json',
+                    'initialStages' => $initialJobStages,
+                    'resetStages' => $defaultWorkflow,
+                    'resetLabel' => 'Copy Stages from Default Workflow',
+                ])
+            </div>
+        </div>
+
         <div class="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
             <a href="{{ route('admin.jobs.index') }}" class="px-4 py-2 text-sm text-slate-600">Cancel</a>
-            <button type="submit" class="px-5 py-2 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">
+            <button type="submit" class="px-5 py-2 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95">
                 {{ $job->exists ? 'Update Job' : 'Publish Job' }}
             </button>
         </div>
     </form>
 </div>
+
+<script>
+(function () {
+    const toggle = document.getElementById('use-default-workflow-toggle');
+    const defaultPanel = document.getElementById('default-workflow-preview-panel');
+    const customPanel = document.getElementById('custom-workflow-editor-panel');
+    if (!toggle || !defaultPanel || !customPanel) return;
+
+    function syncPanels() {
+        const useDefault = toggle.checked;
+        defaultPanel.classList.toggle('hidden', !useDefault);
+        customPanel.classList.toggle('hidden', useDefault);
+        customPanel.querySelectorAll('input[required], select[required]').forEach(function (el) {
+            el.disabled = useDefault;
+        });
+    }
+
+    toggle.addEventListener('change', syncPanels);
+    syncPanels();
+})();
+</script>
 @endsection

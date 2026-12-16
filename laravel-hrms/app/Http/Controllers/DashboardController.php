@@ -2,32 +2,61 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\ApplicationStatus;
 use App\Models\JobApplication;
 use App\Models\JobPosting;
 use App\Models\Role;
+use App\Services\WorkflowService;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
     public function index(): View
     {
+        WorkflowService::ensureSchema();
+
+        $defaultStages = WorkflowService::defaultWorkflow();
+        $pipelineStages = WorkflowService::pipelineStages($defaultStages);
+
+        $interviewKeys = array_values(array_map(
+            fn (array $s) => $s['key'],
+            array_filter($defaultStages, fn (array $s) => ! empty($s['requires_interview']))
+        ));
+        if (empty($interviewKeys)) {
+            $interviewKeys = ['interview_scheduled'];
+        }
+
+        $hiredKeys = array_values(array_map(
+            fn (array $s) => $s['key'],
+            array_filter($defaultStages, fn (array $s) => ($s['type'] ?? '') === 'hired')
+        ));
+        if (empty($hiredKeys)) {
+            $hiredKeys = ['hired'];
+        }
+
+        $offerKeys = array_values(array_map(
+            fn (array $s) => $s['key'],
+            array_filter($defaultStages, fn (array $s) => ! empty($s['requires_offer_approval']) && ($s['type'] ?? '') !== 'hired')
+        ));
+        if (empty($offerKeys)) {
+            $offerKeys = ['offer_extended'];
+        }
+
         $metrics = [
             'active_jobs' => JobPosting::where('status', 'active')->count(),
             'inactive_jobs' => JobPosting::where('status', 'inactive')->count(),
             'total_applications' => JobApplication::count(),
-            'interviews_scheduled' => JobApplication::where('status', ApplicationStatus::INTERVIEW_SCHEDULED->value)->count(),
-            'offers_extended' => JobApplication::where('status', ApplicationStatus::OFFER_EXTENDED->value)->count(),
-            'hired_count' => JobApplication::where('status', ApplicationStatus::HIRED->value)->count(),
+            'interviews_scheduled' => JobApplication::whereIn('status', $interviewKeys)->count(),
+            'offers_extended' => JobApplication::whereIn('status', $offerKeys)->count(),
+            'hired_count' => JobApplication::whereIn('status', $hiredKeys)->count(),
             'roles_count' => Role::count(),
         ];
 
         $stageCounts = [];
-        foreach (ApplicationStatus::pipelineStages() as $stage) {
+        foreach ($pipelineStages as $stage) {
             $stageCounts[] = [
-                'status' => $stage,
-                'label' => $stage->label(),
-                'count' => JobApplication::where('status', $stage->value)->count(),
+                'status' => $stage['key'],
+                'label' => $stage['label'],
+                'count' => JobApplication::where('status', $stage['key'])->count(),
             ];
         }
 

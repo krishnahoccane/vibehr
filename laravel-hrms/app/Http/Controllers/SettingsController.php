@@ -5,11 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\Setting;
 use App\Services\EnvWriterService;
 use App\Services\SmtpTesterService;
+use App\Services\WorkflowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
 
@@ -60,6 +62,8 @@ class SettingsController extends Controller
         $themes = Setting::availableThemes();
         $loginStyles = Setting::availableLoginStyles();
         $menuStyles = Setting::availableMenuStyles();
+        $defaultWorkflow = WorkflowService::defaultWorkflow();
+        $systemDefaultWorkflow = WorkflowService::systemDefaultStages();
 
         return view('settings.index', compact(
             'activeTab',
@@ -69,7 +73,9 @@ class SettingsController extends Controller
             'redis',
             'themes',
             'loginStyles',
-            'menuStyles'
+            'menuStyles',
+            'defaultWorkflow',
+            'systemDefaultWorkflow'
         ));
     }
 
@@ -155,6 +161,32 @@ class SettingsController extends Controller
 
         return redirect()->route('admin.settings.appearance.edit')
             ->with('success', 'Appearance (theme, menu style, login style) and company profile updated.');
+    }
+
+    /**
+     * Save the company's Default Application Workflow used by all job postings unless overridden.
+     */
+    public function updateWorkflow(Request $request): RedirectResponse
+    {
+        $request->validate([
+            'workflow_stages_json' => ['required', 'string'],
+        ]);
+
+        $decoded = json_decode((string) $request->input('workflow_stages_json'), true);
+        if (! is_array($decoded)) {
+            return redirect()->route('admin.settings.index', ['tab' => 'workflow'])
+                ->withErrors(['workflow_stages_json' => 'Invalid workflow stages payload.']);
+        }
+
+        try {
+            WorkflowService::saveDefaultWorkflow($decoded);
+        } catch (InvalidArgumentException $e) {
+            return redirect()->route('admin.settings.index', ['tab' => 'workflow'])
+                ->withErrors(['workflow_stages_json' => $e->getMessage()]);
+        }
+
+        return redirect()->route('admin.settings.index', ['tab' => 'workflow'])
+            ->with('success', 'Default application workflow saved. All jobs using the default workflow will now use these stages.');
     }
 
     /**

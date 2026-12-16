@@ -5,7 +5,7 @@
 @section('content')
 <div class="mb-6">
     <h1 class="font-display text-2xl font-bold text-slate-900">System Settings</h1>
-    <p class="text-sm text-slate-500 mt-1">Manage appearance, company branding, Firebase Mobile OTP, SMTP mail, and optional Redis.</p>
+    <p class="text-sm text-slate-500 mt-1">Manage appearance, default application workflow, Firebase Mobile OTP, SMTP mail, and optional Redis.</p>
 </div>
 
 {{-- Settings Sub-Navigation Tabs --}}
@@ -16,6 +16,10 @@
             Appearance
         </a>
     @endif
+    <a href="{{ route('admin.settings.index', ['tab' => 'workflow']) }}"
+        class="px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors {{ $activeTab === 'workflow' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800' }}">
+        Application Workflow
+    </a>
     <a href="{{ route('admin.settings.index', ['tab' => 'firebase']) }}"
         class="px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors {{ $activeTab === 'firebase' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500 hover:text-slate-800' }}">
         Firebase OTP
@@ -135,6 +139,29 @@
             <div class="flex justify-end pt-2 border-t border-slate-200">
                 <button type="submit" class="px-5 py-2.5 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95">
                     Save Appearance &amp; Company Info
+                </button>
+            </div>
+        </form>
+    @elseif($activeTab === 'workflow')
+        {{-- Default Application Workflow Management --}}
+        <form method="POST" action="{{ route('admin.settings.workflow') }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+            @csrf
+            <div class="border-b border-slate-200 pb-4">
+                <h2 class="font-display text-base font-semibold text-slate-900">Default Application Workflow</h2>
+                <p class="text-xs text-slate-500 mt-0.5">Define the default hiring stages used across all job postings. Individual jobs can either inherit this default workflow or define their own custom workflow.</p>
+            </div>
+
+            @include('partials.workflow-builder', [
+                'builderId' => 'default-workflow-builder',
+                'inputName' => 'workflow_stages_json',
+                'initialStages' => $defaultWorkflow,
+                'resetStages' => $systemDefaultWorkflow,
+                'resetLabel' => 'Reset to System Default',
+            ])
+
+            <div class="flex justify-end pt-3 border-t border-slate-200">
+                <button type="submit" class="px-5 py-2.5 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95">
+                    Save Default Workflow
                 </button>
             </div>
         </form>

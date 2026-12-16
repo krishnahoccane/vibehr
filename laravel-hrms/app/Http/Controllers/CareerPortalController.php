@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\ApplicationStatus;
 use App\Models\ApplicationStatusHistory;
 use App\Models\JobApplication;
 use App\Models\JobPosting;
 use App\Models\Setting;
 use App\Services\FirebaseOtpService;
+use App\Services\WorkflowService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -187,8 +187,11 @@ class CareerPortalController extends Controller
         }
 
         $resumePath = $request->file('resume')->store('resumes', 'public');
+        $jobWorkflow = WorkflowService::forJob($job);
+        $initialStage = WorkflowService::initialStage($jobWorkflow);
+        $initialStatusKey = (string) ($initialStage['key'] ?? 'applied');
 
-        $application = DB::transaction(function () use ($job, $data, $verifiedMobile, $otpRequired, $alreadyVerified, $firebaseUid, $resumePath) {
+        $application = DB::transaction(function () use ($job, $data, $verifiedMobile, $otpRequired, $alreadyVerified, $firebaseUid, $resumePath, $initialStatusKey) {
             $app = JobApplication::create([
                 'tracking_code' => JobApplication::generateTrackingCode(),
                 'job_posting_id' => $job->id,
@@ -204,13 +207,13 @@ class CareerPortalController extends Controller
                 'portfolio_url' => $data['portfolio_url'],
                 'resume_path' => $resumePath,
                 'cover_letter' => $data['cover_letter'] ?? null,
-                'status' => ApplicationStatus::APPLIED->value,
+                'status' => $initialStatusKey,
             ]);
 
             ApplicationStatusHistory::create([
                 'job_application_id' => $app->id,
                 'from_status' => null,
-                'to_status' => ApplicationStatus::APPLIED->value,
+                'to_status' => $initialStatusKey,
                 'notes' => ($otpRequired || $alreadyVerified)
                     ? 'Application submitted with verified mobile number.'
                     : 'Application submitted via public careers portal.',
@@ -247,7 +250,7 @@ class CareerPortalController extends Controller
             ], 404);
         }
 
-        $stages = ApplicationStatus::pipelineStages();
+        $stages = $application->pipelineStages();
 
         return view('careers.track', compact('application', 'stages'));
     }
@@ -257,7 +260,9 @@ class CareerPortalController extends Controller
      */
     public function trackStatusJson(string $trackingCode): JsonResponse
     {
-        $application = JobApplication::with(['jobPosting:id,title,department,location', 'statusHistories' => function ($q) {
+        WorkflowService::ensureSchema();
+
+        $application = JobApplication::with(['jobPosting', 'statusHistories' => function ($q) {
             $q->where('visible_to_candidate', true)->orderByDesc('created_at');
         }])->where('tracking_code', strtoupper(trim($trackingCode)))->first();
 
@@ -271,15 +276,15 @@ class CareerPortalController extends Controller
             'tracking_code' => $application->tracking_code,
             'candidate_name' => $application->full_name,
             'job_title' => $application->jobPosting->title,
-            'status' => $application->status->value,
-            'status_label' => $application->status->label(),
-            'status_description' => $application->status->description(),
-            'step_index' => $application->status->stepIndex(),
+            'status' => (string) $application->status,
+            'status_label' => $application->statusLabel(),
+            'status_description' => $application->statusDescription(),
+            'step_index' => $application->stepIndex(),
             'interview_at' => $application->interview_at?->toIso8601String(),
             'interview_location' => $application->interview_location,
             'updated_at' => $application->updated_at->toIso8601String(),
             'timeline' => $application->statusHistories->map(fn ($h) => [
-                'to_status' => ApplicationStatus::from($h->to_status)->label(),
+                'to_status' => $application->stageLabelFor($h->to_status),
                 'notes' => $h->notes,
                 'timestamp' => $h->created_at->format('M d, Y H:i'),
             ]),

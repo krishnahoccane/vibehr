@@ -18,8 +18,8 @@
         </select>
         <select name="status" onchange="this.form.submit()" class="px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
             <option value="">All Workflow Stages</option>
-            @foreach($statuses as $status)
-                <option value="{{ $status->value }}" {{ request('status') === $status->value ? 'selected' : '' }}>{{ $status->label() }}</option>
+            @foreach($statusOptions as $key => $label)
+                <option value="{{ $key }}" {{ request('status') === $key ? 'selected' : '' }}>{{ $label }}</option>
             @endforeach
         </select>
     </form>
@@ -43,14 +43,19 @@
                         <div class="font-medium text-slate-900">{{ $app->full_name }}</div>
                         <div class="font-mono text-xs text-slate-500">{{ $app->tracking_code }} · {{ $app->email }}</div>
                     </td>
-                    <td class="px-4 py-4 text-slate-700">{{ $app->jobPosting->title }}</td>
+                    <td class="px-4 py-4 text-slate-700">
+                        <div>{{ $app->jobPosting->title }}</div>
+                        @if($app->jobPosting->usesCustomWorkflow())
+                            <div class="text-[11px] text-blue-700">Custom Workflow</div>
+                        @endif
+                    </td>
                     <td class="px-4 py-4 text-xs">
                         <div class="font-mono text-slate-800">{{ $app->mobile_number }}</div>
                         <div class="{{ $app->mobile_verified ? 'text-emerald-700' : 'text-amber-700' }}">
                             {{ $app->mobile_verified ? 'OTP Verified' : 'Unverified' }}
                         </div>
                     </td>
-                    <td class="px-4 py-4 text-xs font-medium text-slate-900">{{ $app->status->label() }}</td>
+                    <td class="px-4 py-4 text-xs font-medium text-slate-900">{{ $app->statusLabel() }}</td>
                     <td class="px-6 py-4 text-right">
                         <a href="{{ route('admin.applications.show', $app) }}" class="text-xs font-medium text-blue-700 hover:underline">Manage Workflow</a>
                     </td>

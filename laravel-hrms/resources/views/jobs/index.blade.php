@@ -42,7 +42,10 @@
                 <tr class="hover:bg-slate-50">
                     <td class="px-6 py-4">
                         <div class="font-medium text-slate-900">{{ $job->title }}</div>
-                        <div class="font-mono text-xs text-slate-500">{{ $job->code }} · {{ ucfirst(str_replace('_', ' ', $job->employment_type)) }}</div>
+                        <div class="font-mono text-xs text-slate-500">
+                            {{ $job->code }} · {{ ucfirst(str_replace('_', ' ', $job->employment_type)) }}
+                            · <span class="font-sans {{ $job->usesCustomWorkflow() ? 'text-blue-700 font-medium' : 'text-slate-500' }}">{{ $job->usesCustomWorkflow() ? 'Custom Workflow (' . count($job->custom_workflow) . ' stages)' : 'Default Workflow' }}</span>
+                        </div>
                     </td>
                     <td class="px-4 py-4 text-slate-600">{{ $job->department }} · {{ $job->location }}</td>
                     <td class="px-4 py-4 text-xs font-medium {{ $job->status === 'active' ? 'text-emerald-700' : 'text-slate-500' }}">

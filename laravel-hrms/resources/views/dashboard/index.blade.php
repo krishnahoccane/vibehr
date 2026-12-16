@@ -63,7 +63,7 @@
                                 <div class="font-mono text-xs text-slate-500">{{ $app->tracking_code }}</div>
                             </td>
                             <td class="px-4 py-3 text-slate-700">{{ $app->jobPosting->title }}</td>
-                            <td class="px-4 py-3 text-xs font-medium text-slate-800">{{ $app->status->label() }}</td>
+                            <td class="px-4 py-3 text-xs font-medium text-slate-800">{{ $app->statusLabel() }}</td>
                             <td class="px-6 py-3 text-right font-mono text-xs text-slate-500">{{ $app->created_at->format('M d, Y') }}</td>
                         </tr>
                     @empty

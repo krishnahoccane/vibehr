@@ -108,6 +108,9 @@ Route::middleware('installed')->group(function () {
         Route::post('/settings/appearance', [SettingsController::class, 'updateAppearance'])
             ->middleware('permission:settings.manage')
             ->name('settings.appearance');
+        Route::post('/settings/workflow', [SettingsController::class, 'updateWorkflow'])
+            ->middleware('permission:settings.manage')
+            ->name('settings.workflow');
         Route::post('/settings/firebase', [SettingsController::class, 'updateFirebase'])
             ->middleware('permission:settings.manage')
             ->name('settings.firebase');

@@ -6,16 +6,33 @@
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <div class="lg:col-span-2 space-y-6">
         <div class="bg-white border border-slate-200 rounded-lg p-6">
-            <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-4">
+            <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-5">
                 <div>
                     <h1 class="font-display text-xl font-bold text-slate-900">{{ $application->full_name }}</h1>
-                    <p class="text-sm text-slate-600 mt-0.5">{{ $application->jobPosting->title }} · <span class="font-mono text-xs">{{ $application->tracking_code }}</span></p>
+                    <p class="text-sm text-slate-600 mt-0.5">
+                        {{ $application->jobPosting->title }} · <span class="font-mono text-xs">{{ $application->tracking_code }}</span>
+                        · <span class="text-xs {{ $application->jobPosting->usesCustomWorkflow() ? 'text-blue-700 font-medium' : 'text-slate-500' }}">{{ $application->jobPosting->usesCustomWorkflow() ? 'Custom Job Workflow' : 'Default Workflow' }}</span>
+                    </p>
                 </div>
                 <div class="text-right">
                     <div class="text-xs text-slate-500">Current Stage</div>
-                    <div class="text-sm font-semibold text-blue-700">{{ $application->status->label() }}</div>
+                    <div class="text-sm font-semibold text-blue-700">{{ $application->statusLabel() }}</div>
                 </div>
             </div>
+
+            {{-- Dynamic Job Workflow Stepper --}}
+            @if(count($pipelineStages) > 0)
+                @php $currentIdx = $application->stepIndex(); @endphp
+                <ol class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-{{ min(max(count($pipelineStages), 2), 6) }} gap-2 mb-6">
+                    @foreach($pipelineStages as $idx => $stage)
+                        @php $reached = $currentIdx >= $idx && $currentIdx !== -1; @endphp
+                        <li class="border rounded-md p-2 text-xs {{ $reached ? 'border-blue-700 bg-blue-50 text-blue-900 font-semibold' : 'border-slate-200 bg-slate-50 text-slate-500' }}">
+                            <div class="font-mono text-[10px]">0{{ $idx + 1 }}</div>
+                            <div class="truncate mt-0.5" title="{{ $stage['label'] }}">{{ $stage['label'] }}</div>
+                        </li>
+                    @endforeach
+                </ol>
+            @endif
 
             <dl class="grid grid-cols-2 gap-4 text-sm">
                 <div>
@@ -67,7 +84,7 @@
                 @foreach($application->statusHistories as $entry)
                     <li class="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
                         <div class="flex items-center justify-between text-xs">
-                            <span class="font-semibold text-slate-900">{{ \App\Enums\ApplicationStatus::from($entry->to_status)->label() }}</span>
+                            <span class="font-semibold text-slate-900">{{ $application->stageLabelFor($entry->to_status) }}</span>
                             <span class="font-mono text-slate-500">{{ $entry->created_at->format('M d, Y H:i') }}</span>
                         </div>
                         <p class="text-sm text-slate-600 mt-1">{{ $entry->notes }}</p>
@@ -82,7 +99,7 @@
 
     <div class="bg-white border border-slate-200 rounded-lg p-6 h-fit">
         <h2 class="font-display text-base font-semibold text-slate-900 mb-1">Advance Workflow</h2>
-        <p class="text-xs text-slate-500 mb-4">Only valid next stages for {{ $application->status->label() }} are permitted.</p>
+        <p class="text-xs text-slate-500 mb-4">Only valid next stages from <strong>{{ $application->statusLabel() }}</strong> in this job's workflow are permitted.</p>
 
         @if(count($allowedTransitions) > 0)
             <form method="POST" action="{{ route('admin.applications.transition', $application) }}" class="space-y-4">
@@ -91,17 +108,17 @@
                     <label class="block text-xs font-medium text-slate-700 mb-1">Next Stage</label>
                     <select name="to_status" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
                         @foreach($allowedTransitions as $next)
-                            <option value="{{ $next->value }}">{{ $next->label() }}</option>
+                            <option value="{{ $next['key'] }}">{{ $next['label'] }}</option>
                         @endforeach
                     </select>
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1">Interview Date &amp; Time (if scheduling)</label>
-                    <input type="datetime-local" name="interview_at" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <input type="datetime-local" name="interview_at" value="{{ optional($application->interview_at)->format('Y-m-d\TH:i') }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1">Interview Link / Room</label>
-                    <input type="text" name="interview_location" placeholder="Meet link or conference room" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <input type="text" name="interview_location" value="{{ $application->interview_location }}" placeholder="Meet link or conference room" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1">Workflow Notes</label>
@@ -111,13 +128,13 @@
                     <input type="checkbox" name="visible_to_candidate" value="1" checked class="rounded border-slate-300">
                     Show update on candidate real-time tracker
                 </label>
-                <button type="submit" class="w-full py-2.5 px-4 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800">
+                <button type="submit" class="w-full py-2.5 px-4 hrms-accent-bg text-white text-sm font-medium rounded-md hover:opacity-95">
                     Update Workflow Stage
                 </button>
             </form>
         @else
             <div class="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-md p-4">
-                This application has reached a terminal workflow state ({{ $application->status->label() }}).
+                This application has reached a terminal workflow state ({{ $application->statusLabel() }}).
             </div>
         @endif
     </div>
