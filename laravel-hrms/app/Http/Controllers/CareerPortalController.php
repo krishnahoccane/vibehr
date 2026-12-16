@@ -35,12 +35,45 @@ class CareerPortalController extends Controller
         return view('careers.index', compact('jobs', 'companyName'));
     }
 
+    private const STANDARD_APPLY_FIELD_KEYS = [
+        'full_name',
+        'email',
+        'mobile_number',
+        'phone',
+        'portfolio_url',
+        'cover_letter',
+        'job_title',
+        'department',
+        'tracking_code',
+    ];
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function extractExtraFormFields(?HrmsForm $form): array
+    {
+        if (! $form) {
+            return [];
+        }
+
+        return array_values(array_filter($form->fields(), function ($field) {
+            $key = strtolower(trim((string) ($field['key'] ?? '')));
+
+            return $key !== '' && ! in_array($key, self::STANDARD_APPLY_FIELD_KEYS, true);
+        }));
+    }
+
     public function show(JobPosting $job): View
     {
         abort_unless($job->isActive(), 404);
-        $firebaseConfig = Setting::firebasePublicConfig();
+        WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
 
-        return view('careers.apply', compact('job', 'firebaseConfig'));
+        $firebaseConfig = Setting::firebasePublicConfig();
+        $applicationForm = $job->resolvedApplicationForm();
+        $extraFormFields = $this->extractExtraFormFields($applicationForm);
+
+        return view('careers.apply', compact('job', 'firebaseConfig', 'applicationForm', 'extraFormFields'));
     }
 
     /**
@@ -132,7 +165,12 @@ class CareerPortalController extends Controller
 
         $alreadyVerified = $this->isMobileAlreadyVerified($request, $normalizedMobile);
 
-        $data = $request->validate([
+        WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
+        $appForm = $job->resolvedApplicationForm();
+        $extraFormFields = $this->extractExtraFormFields($appForm);
+
+        $rules = [
             'full_name' => ['required', 'string', 'max:140'],
             'email' => ['required', 'email', 'max:160'],
             'country_code' => ['required', 'string', 'regex:/^\+\d{1,4}$/'],
@@ -142,14 +180,39 @@ class CareerPortalController extends Controller
             'portfolio_url' => ['required', 'url', 'max:255'],
             'resume' => ['required', 'file', 'mimes:pdf,doc,docx', 'max:5120'],
             'cover_letter' => ['nullable', 'string', 'max:2500'],
-        ], [
+        ];
+
+        $customMessages = [
             'country_code.required' => 'Please select a country ISD code.',
             'local_mobile_number.required' => 'Please enter your mobile number.',
             'local_mobile_number.regex' => 'Please enter a valid mobile number (6 to 15 digits).',
             'firebase_id_token.required' => 'Please verify your mobile number via OTP before submitting.',
             'resume.required' => 'Please upload your Resume / CV (PDF, DOC, or DOCX).',
             'portfolio_url.required' => 'Please enter your Portfolio or LinkedIn URL.',
-        ]);
+        ];
+
+        foreach ($extraFormFields as $field) {
+            $key = (string) ($field['key'] ?? '');
+            $label = (string) ($field['label'] ?? $key);
+            $type = (string) ($field['type'] ?? 'text');
+            $fieldRules = [! empty($field['required']) ? 'required' : 'nullable'];
+            if ($type === 'email') {
+                $fieldRules[] = 'email';
+            } elseif ($type === 'url') {
+                $fieldRules[] = 'url';
+            } elseif ($type === 'number') {
+                $fieldRules[] = 'numeric';
+            } elseif ($type === 'date') {
+                $fieldRules[] = 'date';
+            } else {
+                $fieldRules[] = 'string';
+                $fieldRules[] = 'max:2000';
+            }
+            $rules["custom_fields.{$key}"] = $fieldRules;
+            $customMessages["custom_fields.{$key}.required"] = "Please complete {$label}.";
+        }
+
+        $data = $request->validate($rules, $customMessages);
 
         $firebaseUid = null;
         $verifiedMobile = $data['mobile_number'];
@@ -225,13 +288,12 @@ class CareerPortalController extends Controller
             return $app;
         });
 
-        // Trigger post-submission Confirmations, Instant Notifications, and Multi-Step Workflow for Job Application Form
+        // Trigger post-submission Confirmations, Instant Notifications, and Multi-Step Workflow for the Job's Selected Application Form
         $confirmationMessage = "Application received. Your tracking ID is {$application->tracking_code}.";
         try {
-            FormWorkflowEngine::ensureSchemaAndDefaults();
-            $appForm = HrmsForm::where('slug', 'job-application')->first();
             if ($appForm) {
-                $wfResult = FormWorkflowEngine::submitForm($appForm, [
+                $submittedCustom = is_array($data['custom_fields'] ?? null) ? $data['custom_fields'] : [];
+                $formPayload = array_merge($submittedCustom, [
                     'full_name' => $application->full_name,
                     'email' => $application->email,
                     'mobile_number' => $application->mobile_number,
@@ -240,7 +302,9 @@ class CareerPortalController extends Controller
                     'portfolio_url' => $application->portfolio_url,
                     'cover_letter' => $application->cover_letter ?? '',
                     'tracking_code' => $application->tracking_code,
-                ], [
+                ]);
+
+                $wfResult = FormWorkflowEngine::submitForm($appForm, $formPayload, [
                     'job_posting_id' => $job->id,
                     'job_application_id' => $application->id,
                     'submitter_name' => $application->full_name,

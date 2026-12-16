@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\HrmsForm;
 use App\Models\JobPosting;
+use App\Services\FormWorkflowEngine;
 use App\Services\WorkflowService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,8 +17,9 @@ class JobController extends Controller
     public function index(Request $request): View
     {
         WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
 
-        $query = JobPosting::withCount('applications')->latest();
+        $query = JobPosting::with('applicationForm')->withCount('applications')->latest();
 
         if ($request->filled('status') && in_array($request->string('status')->toString(), ['active', 'inactive'], true)) {
             $query->where('status', $request->string('status')->toString());
@@ -39,16 +42,28 @@ class JobController extends Controller
     public function create(): View
     {
         WorkflowService::ensureSchema();
-        $job = new JobPosting(['use_default_workflow' => true]);
+        FormWorkflowEngine::ensureSchemaAndDefaults();
+
+        $availableForms = HrmsForm::where('status', 'active')
+            ->orderByDesc('is_system')
+            ->orderBy('name')
+            ->get();
+        $defaultFormId = $availableForms->firstWhere('slug', 'job-application')?->id;
+
+        $job = new JobPosting([
+            'use_default_workflow' => true,
+            'application_form_id' => $defaultFormId,
+        ]);
         $defaultWorkflow = WorkflowService::defaultWorkflow();
         $jobWorkflowStages = $defaultWorkflow;
 
-        return view('jobs.create', compact('job', 'defaultWorkflow', 'jobWorkflowStages'));
+        return view('jobs.create', compact('job', 'defaultWorkflow', 'jobWorkflowStages', 'availableForms'));
     }
 
     public function store(Request $request): RedirectResponse
     {
         WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
 
         $data = $this->validateJob($request);
         $workflowPayload = $this->extractWorkflowPayload($request);
@@ -74,17 +89,24 @@ class JobController extends Controller
     public function edit(JobPosting $job): View
     {
         WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
+
+        $availableForms = HrmsForm::where('status', 'active')
+            ->orderByDesc('is_system')
+            ->orderBy('name')
+            ->get();
         $defaultWorkflow = WorkflowService::defaultWorkflow();
         $jobWorkflowStages = $job->usesCustomWorkflow()
             ? WorkflowService::normalizeStages($job->custom_workflow)
             : $defaultWorkflow;
 
-        return view('jobs.create', compact('job', 'defaultWorkflow', 'jobWorkflowStages'));
+        return view('jobs.create', compact('job', 'defaultWorkflow', 'jobWorkflowStages', 'availableForms'));
     }
 
     public function update(Request $request, JobPosting $job): RedirectResponse
     {
         WorkflowService::ensureSchema();
+        FormWorkflowEngine::ensureSchemaAndDefaults();
 
         $data = $this->validateJob($request);
         $workflowPayload = $this->extractWorkflowPayload($request);
@@ -135,6 +157,7 @@ class JobController extends Controller
             'description' => ['required', 'string'],
             'requirements' => ['required', 'string'],
             'status' => ['required', 'in:active,inactive'],
+            'application_form_id' => ['nullable', 'integer', 'exists:hrms_forms,id'],
             'closes_at' => ['nullable', 'date'],
         ]);
     }

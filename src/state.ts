@@ -315,6 +315,7 @@ export interface JobRecord {
   status: 'active' | 'inactive';
   useDefaultWorkflow: boolean;
   customWorkflow: WorkflowStage[] | null;
+  applicationFormId?: number | null;
   createdAt: string;
 }
 
@@ -940,6 +941,7 @@ export function loadAppData(): AppData {
       ...job,
       useDefaultWorkflow: job.useDefaultWorkflow ?? true,
       customWorkflow: Array.isArray(job.customWorkflow) ? job.customWorkflow : null,
+      applicationFormId: typeof job.applicationFormId === 'number' ? job.applicationFormId : null,
     }));
     if (!Array.isArray(parsed.forms) || parsed.forms.length === 0) {
       parsed.forms = createSeedForms(parsed.settings.companyName || 'Your Company');
@@ -1115,4 +1117,12 @@ export function getAllDistinctStageOptions(data: AppData): Array<{ key: string; 
     }
   });
   return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
+}
+
+export function resolveJobApplicationForm(data: AppData, job?: JobRecord): HrmsFormRecord | undefined {
+  if (job?.applicationFormId) {
+    const linked = data.forms.find((f) => f.id === job.applicationFormId && f.status === 'active');
+    if (linked) return linked;
+  }
+  return data.forms.find((f) => f.slug === 'job-application') ?? data.forms.find((f) => f.status === 'active');
 }

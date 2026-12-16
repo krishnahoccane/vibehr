@@ -16,6 +16,21 @@
             $initialJobStages = $parsedOld;
         }
     }
+
+    $selectedFormId = (string) old('application_form_id', $job->application_form_id ?? '');
+    $formsMetaMap = [];
+    foreach (($availableForms ?? collect()) as $af) {
+        $wf = $af->workflowSettings();
+        $formsMetaMap[(string) $af->id] = [
+            'name' => $af->name,
+            'description' => $af->description ?: 'Custom HRMS form',
+            'fields' => count($af->fields()),
+            'steps' => count($wf['steps'] ?? []),
+            'confirmations' => count($af->confirmations()),
+            'notifications' => count($af->notifications()),
+            'edit_url' => route('admin.forms.edit', $af),
+        ];
+    }
 @endphp
 
 @section('content')
@@ -96,6 +111,43 @@
         <div>
             <label class="block text-xs font-medium text-slate-700 mb-1">Key Requirements</label>
             <textarea name="requirements" rows="4" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ old('requirements', $job->requirements) }}</textarea>
+        </div>
+
+        {{-- Job Application Form Selection --}}
+        <div class="pt-5 border-t border-slate-200 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h2 class="font-display text-base font-semibold text-slate-900">Job Application Form</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Choose which HRMS application form candidates fill out when applying for this job, including its custom fields, confirmations, notifications, and post-submission workflow.</p>
+                </div>
+                @if(auth()->user()->hasPermission('forms.view'))
+                    <a href="{{ route('admin.forms.index') }}" class="text-xs font-medium hrms-accent-text hover:underline whitespace-nowrap">Manage Forms &rarr;</a>
+                @endif
+            </div>
+
+            <div>
+                <label for="job-application-form-select" class="block text-xs font-medium text-slate-700 mb-1">Select Application Form</label>
+                <select id="job-application-form-select" name="application_form_id" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+                    <option value="">System Default (Standard Job Application Form)</option>
+                    @foreach(($availableForms ?? collect()) as $af)
+                        @php
+                            $afFieldsCount = count($af->fields());
+                            $afStepsCount = count($af->workflowSettings()['steps'] ?? []);
+                        @endphp
+                        <option value="{{ $af->id }}" {{ $selectedFormId === (string) $af->id ? 'selected' : '' }}>
+                            {{ $af->name }} ({{ ucfirst(str_replace('_', ' ', $af->category)) }} · {{ $afFieldsCount }} fields · {{ $afStepsCount }} workflow steps)
+                        </option>
+                    @endforeach
+                </select>
+                @error('application_form_id')
+                    <p class="text-xs text-red-600 mt-1">{{ $message }}</p>
+                @enderror
+            </div>
+
+            <div id="selected-form-summary-card" class="rounded-md border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                <div id="selected-form-summary-text">Using the system default Job Application Form.</div>
+                <a id="selected-form-edit-link" href="{{ route('admin.forms.index') }}" class="hidden font-medium hrms-accent-text hover:underline whitespace-nowrap">Configure Selected Form &rarr;</a>
+            </div>
         </div>
 
         {{-- Per-Job Application Workflow Configuration --}}
@@ -189,6 +241,31 @@
 
     toggle.addEventListener('change', syncPanels);
     syncPanels();
+})();
+
+(function () {
+    const select = document.getElementById('job-application-form-select');
+    const summaryText = document.getElementById('selected-form-summary-text');
+    const editLink = document.getElementById('selected-form-edit-link');
+    const formsMap = @json($formsMetaMap);
+    if (!select || !summaryText) return;
+
+    function syncFormSummary() {
+        const meta = formsMap[select.value];
+        if (!meta) {
+            summaryText.textContent = 'Using the system default Job Application Form with built-in candidate fields.';
+            if (editLink) editLink.classList.add('hidden');
+            return;
+        }
+        summaryText.textContent = meta.name + ' — ' + meta.description + ' (' + meta.fields + ' fields, ' + meta.confirmations + ' confirmations, ' + meta.notifications + ' notifications, ' + meta.steps + ' workflow steps).';
+        if (editLink && meta.edit_url) {
+            editLink.href = meta.edit_url;
+            editLink.classList.remove('hidden');
+        }
+    }
+
+    select.addEventListener('change', syncFormSummary);
+    syncFormSummary();
 })();
 </script>
 @endsection

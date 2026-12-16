@@ -82,8 +82,14 @@
     </div>
 
     <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-8">
-        <h2 class="font-display text-xl font-semibold text-slate-900">Candidate Application Form</h2>
-        <p class="text-sm text-slate-500 mt-1 mb-6">All fields marked with <span class="text-red-600">*</span> are required. Verify your mobile number via OTP to submit.</p>
+        <h2 class="font-display text-xl font-semibold text-slate-900">{{ $applicationForm?->name ?? 'Candidate Application Form' }}</h2>
+        <p class="text-sm text-slate-500 mt-1 mb-6">
+            @if(!empty($applicationForm?->description))
+                {{ $applicationForm->description }}
+            @else
+                All fields marked with <span class="text-red-600">*</span> are required. Verify your mobile number via OTP to submit.
+            @endif
+        </p>
 
         @if($errors->any())
             <div class="mb-5 px-4 py-3 border border-red-200 bg-red-50 text-red-800 text-sm rounded-md">
@@ -168,9 +174,52 @@
                 <textarea id="cover_letter" name="cover_letter" rows="4" placeholder="Add a short note if you would like to share extra context..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ old('cover_letter') }}</textarea>
             </div>
 
+            @if(!empty($extraFormFields))
+                <div class="pt-4 border-t border-slate-200 space-y-4">
+                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Additional Application Questions</div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        @foreach($extraFormFields as $ef)
+                            @php
+                                $efKey = (string) ($ef['key'] ?? '');
+                                $efLabel = (string) ($ef['label'] ?? $efKey);
+                                $efType = (string) ($ef['type'] ?? 'text');
+                                $efReq = ! empty($ef['required']);
+                                $efVal = old("custom_fields.{$efKey}", $ef['default_value'] ?? '');
+                                $efOpts = array_values(array_filter(array_map('trim', explode(',', (string) ($ef['options'] ?? '')))));
+                            @endphp
+                            <div class="{{ $efType === 'textarea' ? 'md:col-span-2' : '' }}">
+                                <label for="cf_{{ $efKey }}" class="block text-xs font-medium text-slate-700 mb-1">
+                                    {{ $efLabel }} @if($efReq)<span class="text-red-600">*</span>@endif
+                                </label>
+                                @if($efType === 'textarea')
+                                    <textarea id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" rows="3" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ $efVal }}</textarea>
+                                @elseif($efType === 'select')
+                                    <select id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+                                        <option value="">-- Select --</option>
+                                        @foreach($efOpts as $opt)
+                                            <option value="{{ $opt }}" {{ $efVal === $opt ? 'selected' : '' }}>{{ $opt }}</option>
+                                        @endforeach
+                                    </select>
+                                @elseif($efType === 'checkbox')
+                                    <label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
+                                        <input type="checkbox" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="Yes" {{ $efVal === 'Yes' ? 'checked' : '' }} {{ $efReq ? 'required' : '' }} class="rounded border-slate-300">
+                                        <span>Yes / Confirmed</span>
+                                    </label>
+                                @else
+                                    <input type="{{ $efType === 'phone' ? 'tel' : $efType }}" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="{{ $efVal }}" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+
+            @php
+                $submitBtnLabel = $applicationForm?->submissionSettings()['submit_button_label'] ?? 'Submit Application';
+            @endphp
             <button type="submit" id="submit-application-btn" {{ $firebaseConfig['enabled'] ? 'disabled' : '' }}
                 class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
-                Submit Application
+                {{ $submitBtnLabel ?: 'Submit Application' }}
             </button>
         </form>
     </div>

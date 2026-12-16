@@ -38,6 +38,11 @@ class WorkflowService
                         $table->json('custom_workflow')->nullable();
                     });
                 }
+                if (! Schema::hasColumn('job_postings', 'application_form_id')) {
+                    Schema::table('job_postings', function ($table) {
+                        $table->unsignedBigInteger('application_form_id')->nullable()->index();
+                    });
+                }
             }
 
             if (Schema::hasTable('job_applications')) {

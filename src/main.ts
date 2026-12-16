@@ -20,6 +20,7 @@ import {
   hasPermission,
   loadAppData,
   normalizeWorkflowStages,
+  resolveJobApplicationForm,
   resolveJobWorkflow,
   saveAppData,
   type AppData,
@@ -934,6 +935,7 @@ function renderJobsView(): string {
                         const applicantCount = getApplicantCount(job.id);
                         const wfStages = resolveJobWorkflow(appData, job);
                         const usesCustom = !job.useDefaultWorkflow && Array.isArray(job.customWorkflow) && job.customWorkflow.length >= 2;
+                        const linkedForm = resolveJobApplicationForm(appData, job);
                         return `
                           <tr class="hover:bg-slate-50">
                             <td class="px-6 py-4">
@@ -948,6 +950,8 @@ function renderJobsView(): string {
                                 <span class="${usesCustom ? 'text-blue-700 font-medium' : 'text-slate-500'}">
                                   ${usesCustom ? `Custom Workflow (${getPipelineStages(wfStages).length} stages)` : 'Default Workflow'}
                                 </span>
+                                <span>·</span>
+                                <span class="text-slate-600">Form: ${esc(linkedForm?.name ?? 'Default Application Form')}</span>
                               </div>
                             </td>
                             <td class="px-4 py-4 text-slate-600">${esc(job.department)} · ${esc(job.location)}</td>
@@ -990,6 +994,10 @@ function renderJobsView(): string {
 
 function renderJobFormView(): string {
   const existing = ui.editingJobId ? getJobById(ui.editingJobId) : undefined;
+  const activeForms = appData.forms.filter((f) => f.status === 'active');
+  const defaultAppFormId = activeForms.find((f) => f.slug === 'job-application')?.id ?? null;
+  const selectedAppFormId = existing ? (existing.applicationFormId ?? defaultAppFormId) : defaultAppFormId;
+  const selectedAppForm = selectedAppFormId ? activeForms.find((f) => f.id === selectedAppFormId) : undefined;
   return `
     <div class="max-w-3xl">
       <div class="mb-6 flex items-center justify-between">
@@ -1060,6 +1068,41 @@ function renderJobFormView(): string {
         <div>
           <label class="block text-xs font-medium text-slate-700 mb-1">Requirements</label>
           <textarea name="requirements" rows="4" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(existing?.requirements ?? '')}</textarea>
+        </div>
+
+        <div class="pt-5 border-t border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="font-display text-sm font-semibold text-slate-900">Job Application Form</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Choose which HRMS application form candidates fill out when applying for this job, including its custom fields, confirmations, notifications, and post-submission workflow.</p>
+            </div>
+            <button type="button" data-action="go-view" data-view="forms" class="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap">Manage Forms &rarr;</button>
+          </div>
+
+          <div>
+            <label for="preview-job-application-form-select" class="block text-xs font-medium text-slate-700 mb-1">Select Application Form</label>
+            <select id="preview-job-application-form-select" name="applicationFormId" class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+              <option value="">System Default (Standard Job Application Form)</option>
+              ${activeForms
+                .map(
+                  (f) => `<option value="${f.id}" ${selectedAppFormId === f.id ? 'selected' : ''}>${esc(f.name)} (${esc(f.category.replace('_', ' '))} · ${f.fields.length} fields · ${f.workflow.steps.length} workflow steps)</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+
+          <div id="preview-job-form-summary" class="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+            <span>${
+              selectedAppForm
+                ? `${esc(selectedAppForm.name)} — ${esc(selectedAppForm.description || 'Custom HRMS form')} (${selectedAppForm.fields.length} fields, ${selectedAppForm.confirmations.length} confirmations, ${selectedAppForm.notifications.length} notifications, ${selectedAppForm.workflow.steps.length} workflow steps).`
+                : 'Using the system default Job Application Form with built-in candidate fields.'
+            }</span>
+            ${
+              selectedAppForm
+                ? `<button type="button" data-action="open-form-settings" data-form-id="${selectedAppForm.id}" data-tab="submission" class="font-medium text-blue-700 hover:underline whitespace-nowrap">Configure Selected Form &rarr;</button>`
+                : ''
+            }
+          </div>
         </div>
 
         <div class="pt-5 border-t border-slate-200 space-y-4">
@@ -2430,6 +2473,19 @@ function renderCareersApplyView(): string {
   const otpRequired = appData.settings.firebase.otpEnabled;
   const fullPhone = buildPreviewFullPhone(ui.otpCountryCode, ui.otpMobile);
   const isVerified = isPreviewMobileVerified(fullPhone);
+  const selectedAppForm = resolveJobApplicationForm(appData, job);
+  const standardApplyKeys = new Set([
+    'full_name',
+    'email',
+    'mobile_number',
+    'phone',
+    'portfolio_url',
+    'cover_letter',
+    'job_title',
+    'department',
+    'tracking_code',
+  ]);
+  const extraFormFields = (selectedAppForm?.fields ?? []).filter((f) => !standardApplyKeys.has(f.key.toLowerCase()));
 
   return `
     <div class="space-y-6">
@@ -2459,12 +2515,14 @@ function renderCareersApplyView(): string {
         </div>
 
         <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-7">
-          <h2 class="font-display text-xl font-semibold text-slate-900">Candidate Application Form</h2>
+          <h2 class="font-display text-xl font-semibold text-slate-900">${esc(selectedAppForm?.name || 'Candidate Application Form')}</h2>
           <p class="text-sm text-slate-500 mt-1 mb-6">
             ${
-              otpRequired
-                ? `All fields marked with <span class="text-red-600">*</span> are required. Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
-                : 'All fields marked with <span class="text-red-600">*</span> are required. Mobile OTP is currently disabled in System Settings.'
+              selectedAppForm?.description
+                ? esc(selectedAppForm.description)
+                : otpRequired
+                  ? `All fields marked with <span class="text-red-600">*</span> are required. Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
+                  : 'All fields marked with <span class="text-red-600">*</span> are required. Mobile OTP is currently disabled in System Settings.'
             }
           </p>
 
@@ -2534,8 +2592,46 @@ function renderCareersApplyView(): string {
               <textarea name="coverLetter" rows="3" placeholder="Add a short note if you would like to share extra context..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"></textarea>
             </div>
 
+            ${
+              extraFormFields.length > 0
+                ? `<div class="pt-4 border-t border-slate-200 space-y-4">
+                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Additional Application Questions</div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      ${extraFormFields
+                        .map((ef) => {
+                          const reqAttr = ef.required ? 'required' : '';
+                          const fieldName = `customField__${ef.key}`;
+                          let inputMarkup = '';
+                          if (ef.type === 'textarea') {
+                            inputMarkup = `<textarea name="${esc(fieldName)}" rows="3" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(ef.defaultValue)}</textarea>`;
+                          } else if (ef.type === 'select') {
+                            const opts = ef.options.split(',').map((o) => o.trim()).filter(Boolean);
+                            inputMarkup = `<select name="${esc(fieldName)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+                              <option value="">-- Select --</option>
+                              ${opts.map((o) => `<option value="${esc(o)}" ${ef.defaultValue === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+                            </select>`;
+                          } else if (ef.type === 'checkbox') {
+                            inputMarkup = `<label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
+                              <input type="checkbox" name="${esc(fieldName)}" value="Yes" ${ef.defaultValue === 'Yes' ? 'checked' : ''} ${reqAttr} class="rounded border-slate-300" />
+                              <span>Yes / Confirmed</span>
+                            </label>`;
+                          } else {
+                            const htmlType = ef.type === 'phone' ? 'tel' : ef.type;
+                            inputMarkup = `<input type="${htmlType}" name="${esc(fieldName)}" value="${esc(ef.defaultValue)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />`;
+                          }
+                          return `<div class="${ef.type === 'textarea' ? 'md:col-span-2' : ''}">
+                            <label class="block text-xs font-medium text-slate-700 mb-1">${esc(ef.label)} ${ef.required ? '<span class="text-red-600">*</span>' : ''}</label>
+                            ${inputMarkup}
+                          </div>`;
+                        })
+                        .join('')}
+                    </div>
+                  </div>`
+                : ''
+            }
+
             <button type="submit" id="preview-apply-submit-btn" ${otpRequired && !isVerified ? 'disabled' : ''} class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
-              Submit Application &amp; Generate Tracking ID
+              ${esc(selectedAppForm?.submissionSettings.submitButtonLabel || 'Submit Application & Generate Tracking ID')}
             </button>
           </form>
         </div>
@@ -3538,6 +3634,16 @@ document.addEventListener('change', (event) => {
         statusBox.className = 'rounded-md px-3 py-2 text-xs border bg-amber-50 border-amber-200 text-amber-800';
       }
     }
+  } else if (target.id === 'preview-job-application-form-select') {
+    const val = (target as HTMLSelectElement).value;
+    const summaryBox = document.getElementById('preview-job-form-summary');
+    if (summaryBox) {
+      const selected = val ? appData.forms.find((f) => String(f.id) === val) : undefined;
+      summaryBox.innerHTML = selected
+        ? `<span>${esc(selected.name)} — ${esc(selected.description || 'Custom HRMS form')} (${selected.fields.length} fields, ${selected.confirmations.length} confirmations, ${selected.notifications.length} notifications, ${selected.workflow.steps.length} workflow steps).</span>
+           <button type="button" data-action="open-form-settings" data-form-id="${selected.id}" data-tab="submission" class="font-medium text-blue-700 hover:underline whitespace-nowrap">Configure Selected Form &rarr;</button>`
+        : `<span>Using the system default Job Application Form with built-in candidate fields.</span>`;
+    }
   } else if (target.id === 'preview-use-default-workflow') {
     const checked = (target as HTMLInputElement).checked;
     ui.jobUseDefaultWorkflow = checked;
@@ -3929,6 +4035,9 @@ document.addEventListener('submit', (event) => {
       customWorkflow = normalized;
     }
 
+    const rawFormId = String(fd.get('applicationFormId') ?? '').trim();
+    const applicationFormId = rawFormId ? Number(rawFormId) : null;
+
     const payload = {
       title: String(fd.get('title') ?? '').trim(),
       department: String(fd.get('department') ?? '').trim(),
@@ -3943,6 +4052,7 @@ document.addEventListener('submit', (event) => {
       requirements: String(fd.get('requirements') ?? '').trim(),
       useDefaultWorkflow,
       customWorkflow,
+      applicationFormId,
     };
 
     if (ui.editingJobId) {
@@ -4117,23 +4227,35 @@ document.addEventListener('submit', (event) => {
 
     appData.applications.unshift(newApp);
 
-    // Also route through the Job Application Form Workflow Automation Engine
-    const jobAppForm = appData.forms.find((f) => f.slug === 'job-application');
+    // Also route through the Job's selected Application Form Workflow Automation Engine
+    const jobAppForm = resolveJobApplicationForm(appData, job);
+    let confirmationNote = `Application submitted! Tracking ID: ${trackingCode} — Post-submission workflow started.`;
     if (jobAppForm) {
-      executePreviewFormSubmission(
+      const customFieldData: Record<string, string> = {};
+      fd.forEach((v, k) => {
+        if (k.startsWith('customField__')) {
+          customFieldData[k.slice(13)] = String(v).trim();
+        }
+      });
+      const { confirmation } = executePreviewFormSubmission(
         appData,
         jobAppForm,
         {
+          ...customFieldData,
           full_name: newApp.fullName,
           email: newApp.email,
           mobile_number: newApp.mobileNumber,
           job_title: job?.title ?? 'Open Role',
+          department: job?.department ?? '',
           portfolio_url: newApp.portfolioUrl,
           cover_letter: newApp.coverLetter,
           tracking_code: newApp.trackingCode,
         },
         newApp.fullName || 'Candidate'
       );
+      if (confirmation.message) {
+        confirmationNote = `${confirmation.message} (Form: ${jobAppForm.name})`;
+      }
     }
 
     saveAppData(appData);
@@ -4144,7 +4266,7 @@ document.addEventListener('submit', (event) => {
     ui.otpVerified = false;
     ui.otpMessage = '';
     ui.view = 'careers_track';
-    showToast(`Application submitted! Tracking ID: ${trackingCode} — Post-submission workflow started.`);
+    showToast(confirmationNote);
     return;
   }
 

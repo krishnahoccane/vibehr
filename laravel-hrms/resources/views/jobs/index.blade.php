@@ -45,6 +45,7 @@
                         <div class="font-mono text-xs text-slate-500">
                             {{ $job->code }} · {{ ucfirst(str_replace('_', ' ', $job->employment_type)) }}
                             · <span class="font-sans {{ $job->usesCustomWorkflow() ? 'text-blue-700 font-medium' : 'text-slate-500' }}">{{ $job->usesCustomWorkflow() ? 'Custom Workflow (' . count($job->custom_workflow) . ' stages)' : 'Default Workflow' }}</span>
+                            · <span class="font-sans text-slate-600">Form: {{ $job->applicationForm?->name ?? 'Default Application Form' }}</span>
                         </div>
                     </td>
                     <td class="px-4 py-4 text-slate-600">{{ $job->department }} · {{ $job->location }}</td>

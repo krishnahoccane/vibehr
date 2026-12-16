@@ -71,6 +71,12 @@ return new class extends Migration
                 $table->timestamps();
             });
         }
+
+        if (Schema::hasTable('job_postings') && ! Schema::hasColumn('job_postings', 'application_form_id')) {
+            Schema::table('job_postings', function (Blueprint $table) {
+                $table->unsignedBigInteger('application_form_id')->nullable()->index()->after('custom_workflow');
+            });
+        }
     }
 
     public function down(): void

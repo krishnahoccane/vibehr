@@ -25,6 +25,7 @@ class JobPosting extends Model
         'status',
         'use_default_workflow',
         'custom_workflow',
+        'application_form_id',
         'closes_at',
         'created_by',
     ];
@@ -36,12 +37,35 @@ class JobPosting extends Model
             'openings' => 'integer',
             'use_default_workflow' => 'boolean',
             'custom_workflow' => 'array',
+            'application_form_id' => 'integer',
         ];
     }
 
     public function applications(): HasMany
     {
         return $this->hasMany(JobApplication::class);
+    }
+
+    public function applicationForm(): BelongsTo
+    {
+        return $this->belongsTo(HrmsForm::class, 'application_form_id');
+    }
+
+    /**
+     * Resolves the linked Job Application Form, falling back to the system default Job Application Form.
+     */
+    public function resolvedApplicationForm(): ?HrmsForm
+    {
+        if ($this->application_form_id) {
+            $linked = $this->relationLoaded('applicationForm')
+                ? $this->applicationForm
+                : HrmsForm::find($this->application_form_id);
+            if ($linked && $linked->status === 'active') {
+                return $linked;
+            }
+        }
+
+        return HrmsForm::where('slug', 'job-application')->first();
     }
 
     public function creator(): BelongsTo
