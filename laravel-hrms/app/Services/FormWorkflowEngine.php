@@ -11,16 +11,26 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Models\WorkflowActivityLog;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
 class FormWorkflowEngine
 {
     private static bool $bootstrapped = false;
+
+    public const SAFE_UPLOAD_EXTENSIONS = [
+        'pdf', 'doc', 'docx', 'txt', 'rtf', 'csv', 'xls', 'xlsx', 'png', 'jpg', 'jpeg', 'webp', 'zip',
+    ];
+
+    public const DEFAULT_UPLOAD_EXTENSIONS = [
+        'pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'csv', 'xlsx', 'txt',
+    ];
 
     public const STEP_TYPES = [
         'approval' => 'Approval',
@@ -1453,12 +1463,24 @@ class FormWorkflowEngine
             return;
         }
 
+        $attachFiles = ! empty($config['attach_files']);
+        $attachments = [];
+        if ($attachFiles && is_array($entry->data_json)) {
+            foreach ($entry->data_json as $val) {
+                if (is_string($val) && str_starts_with($val, 'form-uploads/') && ! str_contains($val, '..')) {
+                    if (Storage::disk('local')->exists($val)) {
+                        $attachments[] = Storage::disk('local')->path($val);
+                    }
+                }
+            }
+        }
+
         $delivered = false;
         $errorMsg = null;
         try {
             $mailer = config('mail.default');
             if ($mailer && $mailer !== 'array') {
-                Mail::raw($body, function ($message) use ($recipients, $subject, $cc, $bcc, $replyTo) {
+                Mail::raw($body, function ($message) use ($recipients, $subject, $cc, $bcc, $replyTo, $attachments) {
                     $message->to($recipients)->subject($subject);
                     if (! empty($cc)) {
                         $message->cc($cc);
@@ -1468,6 +1490,11 @@ class FormWorkflowEngine
                     }
                     if ($replyTo !== '' && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
                         $message->replyTo($replyTo);
+                    }
+                    foreach ($attachments as $absPath) {
+                        if (is_file($absPath)) {
+                            $message->attach($absPath);
+                        }
                     }
                 });
                 $delivered = true;
@@ -1618,8 +1645,38 @@ class FormWorkflowEngine
             'phone' => preg_replace('/[^0-9+\-\s()]/', '', $clean) ?? '',
             'checkbox' => in_array(strtolower($clean), ['1', 'true', 'yes', 'on'], true) ? 'Yes' : ($clean !== '' ? $clean : 'No'),
             'date' => substr($clean, 0, 20),
+            'file' => Str::limit(preg_replace('/[^a-zA-Z0-9._\-\/:]/', '_', $clean) ?? '', 300, ''),
             default => Str::limit($clean, 4000, ''),
         };
+    }
+
+    /**
+     * Resolves allowed upload extensions for a 'file' field intersected with safe non-executable extensions.
+     *
+     * @return array<int, string>
+     */
+    public static function allowedFileExtensionsForField(array $field): array
+    {
+        $raw = strtolower((string) ($field['options'] ?? ''));
+        if (trim($raw) !== '') {
+            $parsed = array_values(array_filter(array_map(function ($ext) {
+                return ltrim(trim($ext), '. ');
+            }, explode(',', $raw))));
+            $safe = array_values(array_intersect($parsed, self::SAFE_UPLOAD_EXTENSIONS));
+            if (! empty($safe)) {
+                return $safe;
+            }
+        }
+
+        return self::DEFAULT_UPLOAD_EXTENSIONS;
+    }
+
+    /**
+     * Stores an uploaded form file safely on the private local disk using a randomized filename.
+     */
+    public static function storeUploadedFormFile(UploadedFile $file, int $formId): string
+    {
+        return (string) $file->store("form-uploads/{$formId}", 'local');
     }
 
     /**

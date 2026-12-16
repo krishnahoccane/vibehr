@@ -57,9 +57,25 @@
 
                 <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm pt-2">
                     @foreach($data as $k => $v)
+                        @php
+                            $fMeta = $fieldsByKey->get($k);
+                            $isFileField = (($fMeta['type'] ?? '') === 'file') || (is_string($v) && str_starts_with($v, 'form-uploads/'));
+                        @endphp
                         <div class="border border-slate-100 rounded p-3 bg-slate-50/50">
-                            <dt class="text-[11px] font-medium text-slate-500">{{ $fieldsByKey->get($k)['label'] ?? ucwords(str_replace('_', ' ', $k)) }}</dt>
-                            <dd class="text-slate-900 mt-0.5 whitespace-pre-line break-words">{{ is_scalar($v) ? $v : json_encode($v) }}</dd>
+                            <dt class="text-[11px] font-medium text-slate-500">{{ $fMeta['label'] ?? ucwords(str_replace('_', ' ', $k)) }}</dt>
+                            <dd class="text-slate-900 mt-0.5 whitespace-pre-line break-words">
+                                @if($isFileField && is_string($v) && str_starts_with($v, 'form-uploads/'))
+                                    <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
+                                        <span class="font-mono text-xs text-slate-700 truncate">{{ basename($v) }}</span>
+                                        <a href="{{ route('admin.workflows.file', ['entry' => $entry, 'field' => $k]) }}"
+                                           class="inline-flex items-center px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50">
+                                            Download File
+                                        </a>
+                                    </div>
+                                @else
+                                    {{ is_scalar($v) ? $v : json_encode($v) }}
+                                @endif
+                            </dd>
                         </div>
                     @endforeach
                 </dl>
@@ -100,12 +116,17 @@
                     <div class="font-semibold text-amber-900">{{ $currentStep['name'] }}</div>
                     <p class="mt-1">{{ $currentStep['instructions'] ?? 'Approve or reject this submission.' }}</p>
                 </div>
-                <form method="POST" action="{{ route('admin.workflows.approve', $entry) }}" class="space-y-4">
+                <form method="POST" action="{{ route('admin.workflows.approve', $entry) }}" enctype="multipart/form-data" class="space-y-4">
                     @csrf
                     @foreach((array) ($currentStep['editable_fields'] ?? []) as $ek)
+                        @php $efMeta = $fieldsByKey->get($ek) ?? []; @endphp
                         <div>
-                            <label class="block text-xs font-medium text-slate-700 mb-1">{{ $fieldsByKey->get($ek)['label'] ?? ucwords(str_replace('_', ' ', $ek)) }} (Editable)</label>
-                            <input type="text" name="fields[{{ $ek }}]" value="{{ $data[$ek] ?? '' }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                            <label class="block text-xs font-medium text-slate-700 mb-1">{{ $efMeta['label'] ?? ucwords(str_replace('_', ' ', $ek)) }} (Editable)</label>
+                            @if(($efMeta['type'] ?? '') === 'file')
+                                <input type="file" name="fields[{{ $ek }}]" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white">
+                            @else
+                                <input type="text" name="fields[{{ $ek }}]" value="{{ $data[$ek] ?? '' }}" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                            @endif
                         </div>
                     @endforeach
                     <div>
@@ -122,16 +143,26 @@
                     <div class="font-semibold text-blue-900">{{ $currentStep['name'] }}</div>
                     <p class="mt-1">{{ $currentStep['instructions'] ?? 'Update the editable fields below to advance the workflow.' }}</p>
                 </div>
-                <form method="POST" action="{{ route('admin.workflows.input', $entry) }}" class="space-y-4">
+                <form method="POST" action="{{ route('admin.workflows.input', $entry) }}" enctype="multipart/form-data" class="space-y-4">
                     @csrf
                     @foreach((array) ($currentStep['editable_fields'] ?? []) as $ek)
-                        @php $isReq = in_array($ek, (array) ($currentStep['required_fields'] ?? []), true); @endphp
+                        @php
+                            $efMeta = $fieldsByKey->get($ek) ?? [];
+                            $isReq = in_array($ek, (array) ($currentStep['required_fields'] ?? []), true);
+                        @endphp
                         <div>
                             <label class="block text-xs font-medium text-slate-700 mb-1">
-                                {{ $fieldsByKey->get($ek)['label'] ?? ucwords(str_replace('_', ' ', $ek)) }}
+                                {{ $efMeta['label'] ?? ucwords(str_replace('_', ' ', $ek)) }}
                                 @if($isReq) <span class="text-red-500">*</span> @endif
                             </label>
-                            <textarea name="fields[{{ $ek }}]" rows="2" {{ $isReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ $data[$ek] ?? '' }}</textarea>
+                            @if(($efMeta['type'] ?? '') === 'file')
+                                <input type="file" name="fields[{{ $ek }}]" {{ ($isReq && empty($data[$ek])) ? 'required' : '' }} class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white">
+                                @if(!empty($data[$ek]))
+                                    <p class="text-[11px] text-slate-500 mt-1">Current: {{ basename((string) $data[$ek]) }}</p>
+                                @endif
+                            @else
+                                <textarea name="fields[{{ $ek }}]" rows="2" {{ $isReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ $data[$ek] ?? '' }}</textarea>
+                            @endif
                         </div>
                     @endforeach
                     <div>

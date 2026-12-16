@@ -8,7 +8,9 @@ use App\Models\WorkflowActivityLog;
 use App\Services\FormWorkflowEngine;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WorkflowDashboardController extends Controller
 {
@@ -209,11 +211,25 @@ class WorkflowDashboardController extends Controller
             return back()->withInput()->withErrors(['comments' => 'Reviewer comments are required for this approval step.']);
         }
 
+        $entry->load('form');
+        $editedFields = (array) ($data['fields'] ?? []);
+        $fieldsByKey = collect($entry->form ? $entry->form->fields() : [])->keyBy('key');
+        foreach ((array) ($step['editable_fields'] ?? []) as $ek) {
+            $fDef = $fieldsByKey->get($ek);
+            if ($fDef && ($fDef['type'] ?? '') === 'file' && $request->hasFile("fields.{$ek}")) {
+                $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($fDef);
+                $request->validate([
+                    "fields.{$ek}" => ['file', 'mimes:' . implode(',', $allowedExt), 'max:10240'],
+                ]);
+                $editedFields[$ek] = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$ek}"), (int) $entry->form_id);
+            }
+        }
+
         $res = FormWorkflowEngine::processApproval(
-            $entry->load('form'),
+            $entry,
             $data['decision'],
             $data['comments'] ?? null,
-            (array) ($data['fields'] ?? []),
+            $editedFields,
             auth()->user()
         );
 
@@ -230,13 +246,32 @@ class WorkflowDashboardController extends Controller
         abort_unless($entry->isAssignedTo(auth()->user()), 403);
 
         $data = $request->validate([
-            'fields' => ['required', 'array'],
+            'fields' => ['nullable', 'array'],
             'note' => ['nullable', 'string', 'max:1500'],
         ]);
 
+        $entry->load('form');
+        $step = $entry->currentStepConfig();
+        $editedFields = (array) ($data['fields'] ?? []);
+        $fieldsByKey = collect($entry->form ? $entry->form->fields() : [])->keyBy('key');
+        foreach ((array) ($step['editable_fields'] ?? []) as $ek) {
+            $fDef = $fieldsByKey->get($ek);
+            if ($fDef && ($fDef['type'] ?? '') === 'file') {
+                if ($request->hasFile("fields.{$ek}")) {
+                    $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($fDef);
+                    $request->validate([
+                        "fields.{$ek}" => ['file', 'mimes:' . implode(',', $allowedExt), 'max:10240'],
+                    ]);
+                    $editedFields[$ek] = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$ek}"), (int) $entry->form_id);
+                } else {
+                    unset($editedFields[$ek]);
+                }
+            }
+        }
+
         $res = FormWorkflowEngine::processUserInput(
-            $entry->load('form'),
-            (array) $data['fields'],
+            $entry,
+            $editedFields,
             $data['note'] ?? null,
             auth()->user()
         );
@@ -246,6 +281,28 @@ class WorkflowDashboardController extends Controller
         }
 
         return redirect()->route('admin.workflows.show', $entry)->with('success', $res['message']);
+    }
+
+    /**
+     * Securely serves an uploaded form file stored on the private local disk to authorized workflow reviewers.
+     */
+    public function downloadFile(FormEntry $entry, string $field): StreamedResponse
+    {
+        abort_unless(preg_match('/^[a-zA-Z0-9_\-]+$/', $field) === 1, 404);
+
+        $entry->load('form');
+        $data = is_array($entry->data_json) ? $entry->data_json : [];
+        $path = (string) ($data[$field] ?? '');
+
+        abort_unless(
+            $path !== ''
+            && str_starts_with($path, 'form-uploads/')
+            && ! str_contains($path, '..')
+            && Storage::disk('local')->exists($path),
+            404
+        );
+
+        return Storage::disk('local')->download($path, basename($path));
     }
 
     /**

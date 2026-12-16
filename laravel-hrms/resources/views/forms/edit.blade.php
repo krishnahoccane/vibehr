@@ -180,8 +180,13 @@
             const esc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
             const slug = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
             function sync(){ input.value = JSON.stringify(fields); }
+            const typeLabels = {text:'text',email:'email',phone:'phone',textarea:'textarea',select:'select',number:'number',date:'date',url:'url',checkbox:'checkbox',file:'file (File Upload)'};
             function render(){
-                list.innerHTML = fields.map((f, i) => `
+                list.innerHTML = fields.map((f, i) => {
+                    const isFile = f.type === 'file';
+                    const optLabel = isFile ? 'Allowed File Types (comma-sep, optional)' : 'Options (comma-sep for select) / Default';
+                    const optPlaceholder = isFile ? 'pdf, doc, docx, png, jpg' : 'Opt 1, Opt 2';
+                    return `
                     <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center border border-slate-200 rounded-md p-3 bg-slate-50/50" data-idx="${i}">
                         <div class="md:col-span-3">
                             <label class="block text-[10px] text-slate-500">Field Label</label>
@@ -194,19 +199,20 @@
                         <div class="md:col-span-2">
                             <label class="block text-[10px] text-slate-500">Type</label>
                             <select data-k="type" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
-                                ${['text','email','phone','textarea','select','number','date','url','checkbox'].map(t => `<option value="${t}" ${f.type===t?'selected':''}>${t}</option>`).join('')}
+                                ${['text','email','phone','textarea','select','number','date','url','checkbox','file'].map(t => `<option value="${t}" ${f.type===t?'selected':''}>${typeLabels[t] || t}</option>`).join('')}
                             </select>
                         </div>
                         <div class="md:col-span-3">
-                            <label class="block text-[10px] text-slate-500">Options (comma-sep for select) / Default</label>
-                            <input type="text" data-k="options" value="${esc(f.options || '')}" placeholder="Opt 1, Opt 2" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                            <label class="block text-[10px] text-slate-500">${optLabel}</label>
+                            <input type="text" data-k="options" value="${esc(f.options || '')}" placeholder="${optPlaceholder}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
                         </div>
                         <div class="md:col-span-2 flex items-center justify-end gap-2 pt-3">
                             <label class="inline-flex items-center gap-1 text-[11px]"><input type="checkbox" data-k="required" ${f.required?'checked':''}> Req</label>
                             <button type="button" data-act="rm" class="px-2 py-1 text-[11px] border border-red-200 text-red-700 rounded hover:bg-red-50">Del</button>
                         </div>
                     </div>
-                `).join('');
+                `;
+                }).join('');
                 sync();
             }
             list.addEventListener('input', e => {
@@ -223,7 +229,7 @@
                 const row = e.target.closest('[data-idx]'); if(!row) return;
                 const i = +row.dataset.idx, k = e.target.dataset.k;
                 fields[i][k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-                sync();
+                if(k === 'type'){ render(); } else { sync(); }
             });
             list.addEventListener('click', e => {
                 if(e.target.dataset.act === 'rm' && fields.length > 1){

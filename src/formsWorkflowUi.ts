@@ -16,6 +16,7 @@ import {
   StepHighlight,
   WorkflowActivityRecord,
   evaluateConditionRule,
+  getSafeAllowedExtensions,
   interpolateMergeTags,
   mapIncomingWebhookPayload,
 } from './formsWorkflowData.ts';
@@ -1076,14 +1077,17 @@ export function renderFormSettingsView(
                 <div class="col-span-5 md:col-span-2">
                   <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Input Type</label>
                   <select data-field-edit="type" data-form-id="${form.id}" data-idx="${idx}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
-                    ${(['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox'] as FormFieldDef['type'][])
-                      .map((t) => `<option value="${t}" ${field.type === t ? 'selected' : ''}>${t}</option>`)
+                    ${(['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'] as FormFieldDef['type'][])
+                      .map(
+                        (t) =>
+                          `<option value="${t}" ${field.type === t ? 'selected' : ''}>${t === 'file' ? 'file (File Upload)' : t}</option>`
+                      )
                       .join('')}
                   </select>
                 </div>
                 <div class="col-span-5 md:col-span-3">
-                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Options (comma sep) / Default</label>
-                  <input data-field-edit="options" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.options)}" placeholder="Option A, Option B" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
+                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">${field.type === 'file' ? 'Allowed File Types (comma sep, optional)' : 'Options (comma sep) / Default'}</label>
+                  <input data-field-edit="options" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.options)}" placeholder="${field.type === 'file' ? 'pdf, doc, docx, png, jpg' : 'Option A, Option B'}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
                 </div>
                 <div class="col-span-2 md:col-span-2 flex items-center justify-end gap-2 pt-3">
                   <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
@@ -2110,6 +2114,11 @@ export function renderFormSubmitView(
                   <input type="checkbox" name="${esc(field.key)}" value="Yes" ${prefill === 'Yes' ? 'checked' : ''} />
                   <span>Yes / Confirmed</span>
                 </label>`;
+              } else if (field.type === 'file') {
+                const allowedExts = getSafeAllowedExtensions(field.options);
+                const acceptAttr = allowedExts.map((ext) => `.${ext}`).join(',');
+                inputHtml = `<input type="file" name="${esc(field.key)}" accept="${esc(acceptAttr)}" ${reqAttr} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700 hover:file:bg-slate-50" />
+                  <p class="text-[11px] text-slate-500 mt-1">Accepted: ${esc(allowedExts.join(', ').toUpperCase())} (max 10 MB)</p>`;
               } else {
                 const htmlType = field.type === 'phone' ? 'tel' : field.type;
                 inputHtml = `<input type="${htmlType}" name="${esc(field.key)}" value="${esc(prefill)}" ${reqAttr} class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />`;
@@ -2466,7 +2475,11 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
                     (f) => `
                   <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)} (Editable)</label>
-                    <input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />
+                    ${
+                      f.type === 'file'
+                        ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />`
+                        : `<input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />`
+                    }
                   </div>
                 `
                   )
@@ -2509,7 +2522,9 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
               ${
                 f.type === 'textarea'
                   ? `<textarea name="field__${esc(f.key)}" rows="2" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">${esc(entry.data[f.key] ?? '')}</textarea>`
-                  : `<input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />`
+                  : f.type === 'file'
+                    ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />${entry.data[f.key] ? `<p class="text-[11px] text-slate-500 mt-1">Current: ${esc(entry.data[f.key])}</p>` : ''}`
+                    : `<input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />`
               }
             </div>
           `
@@ -2666,14 +2681,20 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
           <h3 class="text-sm font-bold text-slate-900 mb-3">Submitted Entry Data</h3>
           <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             ${Object.entries(entry.data)
-              .map(
-                ([k, v]) => `
+              .map(([k, v]) => {
+                const fieldMeta = form?.fields.find((f) => f.key === k);
+                const isFile = fieldMeta?.type === 'file';
+                return `
               <div class="bg-slate-50 border border-slate-100 rounded-lg p-3">
-                <dt class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">${esc(k.replace(/_/g, ' '))}</dt>
-                <dd class="text-slate-900 font-medium mt-1 whitespace-pre-wrap">${esc(v || '—')}</dd>
+                <dt class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">${esc(fieldMeta?.label || k.replace(/_/g, ' '))}</dt>
+                <dd class="text-slate-900 font-medium mt-1 whitespace-pre-wrap">${
+                  isFile && v
+                    ? `<span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-slate-300 bg-white font-mono text-[11px] text-slate-800">${esc(v)}</span>`
+                    : esc(v || '—')
+                }</dd>
               </div>
-            `
-              )
+            `;
+              })
               .join('')}
           </dl>
         </div>

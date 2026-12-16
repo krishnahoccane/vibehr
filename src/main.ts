@@ -38,6 +38,7 @@ import {
 import {
   createDefaultStep,
   generateWebhookToken,
+  getSafeAllowedExtensions,
   type AutomationStepType,
   type ConditionOperator,
   type FormConfirmationRule,
@@ -2615,6 +2616,11 @@ function renderCareersApplyView(): string {
                               <input type="checkbox" name="${esc(fieldName)}" value="Yes" ${ef.defaultValue === 'Yes' ? 'checked' : ''} ${reqAttr} class="rounded border-slate-300" />
                               <span>Yes / Confirmed</span>
                             </label>`;
+                          } else if (ef.type === 'file') {
+                            const allowedExts = getSafeAllowedExtensions(ef.options);
+                            const acceptAttr = allowedExts.map((ext) => `.${ext}`).join(',');
+                            inputMarkup = `<input type="file" name="${esc(fieldName)}" accept="${esc(acceptAttr)}" ${reqAttr} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700" />
+                              <p class="text-[11px] text-slate-500 mt-1">Accepted: ${esc(allowedExts.join(', ').toUpperCase())} (max 10 MB)</p>`;
                           } else {
                             const htmlType = ef.type === 'phone' ? 'tel' : ef.type;
                             inputMarkup = `<input type="${htmlType}" name="${esc(fieldName)}" value="${esc(ef.defaultValue)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />`;
@@ -3729,6 +3735,7 @@ document.addEventListener('change', (event) => {
     if (f && f.fields[idx] && key) {
       (f.fields[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
       saveAppData(appData);
+      if (key === 'type') render();
     }
   } else if (target.hasAttribute('data-field-bool')) {
     const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
@@ -4234,7 +4241,12 @@ document.addEventListener('submit', (event) => {
       const customFieldData: Record<string, string> = {};
       fd.forEach((v, k) => {
         if (k.startsWith('customField__')) {
-          customFieldData[k.slice(13)] = String(v).trim();
+          if (v instanceof File) {
+            customFieldData[k.slice(13)] =
+              v.size > 0 && v.name ? `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)` : '';
+          } else {
+            customFieldData[k.slice(13)] = String(v).trim();
+          }
         }
       });
       const { confirmation } = executePreviewFormSubmission(
@@ -4519,7 +4531,13 @@ document.addEventListener('submit', (event) => {
     if (!hrmsForm) return;
     const submittedData: Record<string, string> = {};
     hrmsForm.fields.forEach((field) => {
-      submittedData[field.key] = String(fd.get(field.key) ?? '').trim();
+      const raw = fd.get(field.key);
+      if (raw instanceof File) {
+        submittedData[field.key] =
+          raw.size > 0 && raw.name ? `${raw.name} (${Math.max(1, Math.round(raw.size / 1024))} KB)` : '';
+      } else {
+        submittedData[field.key] = String(raw ?? '').trim();
+      }
     });
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
     const { entry, confirmation } = executePreviewFormSubmission(appData, hrmsForm, submittedData, actor, parentEntryId);
@@ -4541,7 +4559,13 @@ document.addEventListener('submit', (event) => {
     const editedFields: Record<string, string> = {};
     fd.forEach((v, k) => {
       if (k.startsWith('field__')) {
-        editedFields[k.slice(7)] = String(v).trim();
+        if (v instanceof File) {
+          if (v.size > 0 && v.name) {
+            editedFields[k.slice(7)] = `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`;
+          }
+        } else {
+          editedFields[k.slice(7)] = String(v).trim();
+        }
       }
     });
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
@@ -4559,7 +4583,13 @@ document.addEventListener('submit', (event) => {
     const editedFields: Record<string, string> = {};
     fd.forEach((v, k) => {
       if (k.startsWith('field__')) {
-        editedFields[k.slice(7)] = String(v).trim();
+        if (v instanceof File) {
+          if (v.size > 0 && v.name) {
+            editedFields[k.slice(7)] = `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`;
+          }
+        } else {
+          editedFields[k.slice(7)] = String(v).trim();
+        }
       }
     });
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;

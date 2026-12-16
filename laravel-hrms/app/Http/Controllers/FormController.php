@@ -169,7 +169,7 @@ class FormController extends Controller
             $cleanFields[] = [
                 'key' => $key,
                 'label' => Str::limit($label, 120, ''),
-                'type' => in_array($f['type'] ?? 'text', ['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox'], true)
+                'type' => in_array($f['type'] ?? 'text', ['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'], true)
                     ? $f['type']
                     : 'text',
                 'required' => ! empty($f['required']),
@@ -509,11 +509,13 @@ class FormController extends Controller
         }
 
         $rules = [];
+        $messages = [];
         foreach ($form->fields() as $field) {
             $key = (string) ($field['key'] ?? '');
             if ($key === '') {
                 continue;
             }
+            $label = (string) ($field['label'] ?? $key);
             $fieldRules = [! empty($field['required']) ? 'required' : 'nullable'];
             if (($field['type'] ?? '') === 'email') {
                 $fieldRules[] = 'email';
@@ -521,12 +523,35 @@ class FormController extends Controller
                 $fieldRules[] = 'url';
             } elseif (($field['type'] ?? '') === 'number') {
                 $fieldRules[] = 'numeric';
+            } elseif (($field['type'] ?? '') === 'file') {
+                $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($field);
+                $fieldRules[] = 'file';
+                $fieldRules[] = 'mimes:' . implode(',', $allowedExt);
+                $fieldRules[] = 'max:10240';
+                $messages['fields.' . $key . '.mimes'] = "{$label} must be an allowed file type (" . implode(', ', $allowedExt) . ').';
+                $messages['fields.' . $key . '.max'] = "{$label} may not be larger than 10 MB.";
             }
             $rules['fields.' . $key] = $fieldRules;
         }
 
-        $validated = $request->validate($rules);
-        $submittedData = (array) ($validated['fields'] ?? []);
+        $validated = $request->validate($rules, $messages);
+        $submittedData = [];
+        $rawFields = (array) ($validated['fields'] ?? []);
+        foreach ($form->fields() as $field) {
+            $key = (string) ($field['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            if (($field['type'] ?? '') === 'file') {
+                if ($request->hasFile("fields.{$key}")) {
+                    $submittedData[$key] = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$key}"), $form->id);
+                } else {
+                    $submittedData[$key] = '';
+                }
+            } else {
+                $submittedData[$key] = $rawFields[$key] ?? '';
+            }
+        }
 
         $parentEntryId = null;
         if ($request->filled('parent_entry_code')) {

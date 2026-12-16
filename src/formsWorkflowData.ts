@@ -18,10 +18,38 @@ export interface ConditionRule {
 export interface FormFieldDef {
   key: string;
   label: string;
-  type: 'text' | 'email' | 'phone' | 'textarea' | 'select' | 'number' | 'date' | 'url' | 'checkbox';
+  type: 'text' | 'email' | 'phone' | 'textarea' | 'select' | 'number' | 'date' | 'url' | 'checkbox' | 'file';
   required: boolean;
   options: string;
   defaultValue: string;
+}
+
+export const SAFE_UPLOAD_EXTENSIONS = [
+  'pdf',
+  'doc',
+  'docx',
+  'txt',
+  'rtf',
+  'csv',
+  'xls',
+  'xlsx',
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'zip',
+];
+
+export const DEFAULT_UPLOAD_EXTENSIONS = ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'csv', 'xlsx', 'txt'];
+
+export function getSafeAllowedExtensions(optionsRaw: string): string[] {
+  const parsed = String(optionsRaw ?? '')
+    .toLowerCase()
+    .split(',')
+    .map((s) => s.trim().replace(/^\.+/, ''))
+    .filter(Boolean);
+  const safe = parsed.filter((ext) => SAFE_UPLOAD_EXTENSIONS.includes(ext));
+  return safe.length > 0 ? safe : DEFAULT_UPLOAD_EXTENSIONS;
 }
 
 export interface FormConfirmationRule {
@@ -940,6 +968,8 @@ export function sanitizeWebhookField(value: unknown, fieldType: FormFieldDef['ty
       return ['1', 'true', 'yes', 'on'].includes(clean.toLowerCase()) ? 'Yes' : clean || 'No';
     case 'date':
       return clean.slice(0, 20);
+    case 'file':
+      return clean.replace(/[^a-zA-Z0-9._\-/: ]/g, '_').slice(0, 300);
     default:
       return clean.slice(0, 4000);
   }

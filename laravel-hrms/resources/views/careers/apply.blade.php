@@ -205,6 +205,13 @@
                                         <input type="checkbox" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="Yes" {{ $efVal === 'Yes' ? 'checked' : '' }} {{ $efReq ? 'required' : '' }} class="rounded border-slate-300">
                                         <span>Yes / Confirmed</span>
                                     </label>
+                                @elseif($efType === 'file')
+                                    @php
+                                        $efExts = \App\Services\FormWorkflowEngine::allowedFileExtensionsForField($ef);
+                                        $efAccept = '.' . implode(',.', $efExts);
+                                    @endphp
+                                    <input type="file" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" accept="{{ $efAccept }}" {{ $efReq ? 'required' : '' }} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700">
+                                    <p class="text-[11px] text-slate-500 mt-1">Accepted: {{ strtoupper(implode(', ', $efExts)) }} (max 10 MB)</p>
                                 @else
                                     <input type="{{ $efType === 'phone' ? 'tel' : $efType }}" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="{{ $efVal }}" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
                                 @endif

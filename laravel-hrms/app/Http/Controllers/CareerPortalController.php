@@ -204,6 +204,13 @@ class CareerPortalController extends Controller
                 $fieldRules[] = 'numeric';
             } elseif ($type === 'date') {
                 $fieldRules[] = 'date';
+            } elseif ($type === 'file') {
+                $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($field);
+                $fieldRules[] = 'file';
+                $fieldRules[] = 'mimes:' . implode(',', $allowedExt);
+                $fieldRules[] = 'max:10240';
+                $customMessages["custom_fields.{$key}.mimes"] = "{$label} must be an allowed file type (" . implode(', ', $allowedExt) . ').';
+                $customMessages["custom_fields.{$key}.max"] = "{$label} may not be larger than 10 MB.";
             } else {
                 $fieldRules[] = 'string';
                 $fieldRules[] = 'max:2000';
@@ -292,7 +299,26 @@ class CareerPortalController extends Controller
         $confirmationMessage = "Application received. Your tracking ID is {$application->tracking_code}.";
         try {
             if ($appForm) {
-                $submittedCustom = is_array($data['custom_fields'] ?? null) ? $data['custom_fields'] : [];
+                $rawCustom = is_array($data['custom_fields'] ?? null) ? $data['custom_fields'] : [];
+                $submittedCustom = [];
+                foreach ($extraFormFields as $ef) {
+                    $efKey = (string) ($ef['key'] ?? '');
+                    if ($efKey === '') {
+                        continue;
+                    }
+                    if (($ef['type'] ?? '') === 'file') {
+                        if ($request->hasFile("custom_fields.{$efKey}")) {
+                            $submittedCustom[$efKey] = FormWorkflowEngine::storeUploadedFormFile(
+                                $request->file("custom_fields.{$efKey}"),
+                                $appForm->id
+                            );
+                        } else {
+                            $submittedCustom[$efKey] = '';
+                        }
+                    } else {
+                        $submittedCustom[$efKey] = $rawCustom[$efKey] ?? '';
+                    }
+                }
                 $formPayload = array_merge($submittedCustom, [
                     'full_name' => $application->full_name,
                     'email' => $application->email,

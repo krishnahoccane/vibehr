@@ -139,6 +139,7 @@ Route::middleware('installed')->group(function () {
             Route::get('/activity', [WorkflowDashboardController::class, 'activity'])->middleware('permission:workflows.status')->name('activity');
             Route::get('/reports', [WorkflowDashboardController::class, 'reports'])->middleware('permission:workflows.reports')->name('reports');
             Route::get('/entries/{entry}', [WorkflowDashboardController::class, 'show'])->middleware('permission:workflows.status')->name('show');
+            Route::get('/entries/{entry}/files/{field}', [WorkflowDashboardController::class, 'downloadFile'])->middleware('permission:workflows.status')->name('file');
             Route::post('/entries/{entry}/approve', [WorkflowDashboardController::class, 'actApproval'])->middleware('permission:workflows.inbox')->name('approve');
             Route::post('/entries/{entry}/input', [WorkflowDashboardController::class, 'actUserInput'])->middleware('permission:workflows.inbox')->name('input');
             Route::post('/entries/{entry}/incoming-webhook', [WorkflowDashboardController::class, 'actIncomingWebhook'])->middleware('permission:workflows.inbox')->name('incoming_webhook');

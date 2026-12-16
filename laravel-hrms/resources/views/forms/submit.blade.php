@@ -34,7 +34,7 @@
         </div>
     @endif
 
-    <form method="POST" action="{{ route('forms.public.submit', $form) }}" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+    <form method="POST" action="{{ route('forms.public.submit', $form) }}" enctype="multipart/form-data" class="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
         @csrf
         @if($parentEntry)
             <input type="hidden" name="parent_entry_code" value="{{ $parentEntry->entry_code }}">
@@ -65,6 +65,17 @@
                         <input type="checkbox" name="fields[{{ $key }}]" value="Yes" {{ $val === 'Yes' ? 'checked' : '' }} {{ $req ? 'required' : '' }} class="rounded border-slate-300">
                         <span>Confirm {{ $field['label'] }}</span>
                     </label>
+                @elseif(($field['type'] ?? 'text') === 'file')
+                    @php
+                        $allowedExts = \App\Services\FormWorkflowEngine::allowedFileExtensionsForField($field);
+                        $acceptAttr = '.' . implode(',.', $allowedExts);
+                    @endphp
+                    <input type="file"
+                           name="fields[{{ $key }}]"
+                           accept="{{ $acceptAttr }}"
+                           {{ $req ? 'required' : '' }}
+                           class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700 hover:file:bg-slate-50">
+                    <p class="text-[11px] text-slate-500 mt-1">Accepted: {{ strtoupper(implode(', ', $allowedExts)) }} (max 10 MB)</p>
                 @else
                     <input type="{{ in_array($field['type'] ?? 'text', ['email', 'number', 'date', 'url'], true) ? $field['type'] : 'text' }}"
                            name="fields[{{ $key }}]"
