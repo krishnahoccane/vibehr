@@ -61,9 +61,9 @@ class FormController extends Controller
             'is_system' => false,
             'created_by' => auth()->id(),
             'fields_json' => [
-                ['key' => 'full_name', 'label' => 'Full Name', 'type' => 'text', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'email', 'label' => 'Email Address', 'type' => 'email', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'notes', 'label' => 'Submission Details', 'type' => 'textarea', 'required' => true, 'options' => '', 'default_value' => ''],
+                ['key' => 'full_name', 'label' => 'Full Name', 'type' => 'text', 'width' => '1/2', 'required' => true, 'options' => '', 'default_value' => ''],
+                ['key' => 'email', 'label' => 'Email Address', 'type' => 'email', 'width' => '1/2', 'required' => true, 'options' => '', 'default_value' => ''],
+                ['key' => 'notes', 'label' => 'Submission Details', 'type' => 'textarea', 'width' => 'full', 'required' => true, 'options' => '', 'default_value' => ''],
             ],
             'submission_settings_json' => [
                 'require_auth' => false,
@@ -166,12 +166,15 @@ class FormController extends Controller
             if ($key === '') {
                 $key = 'field_' . ($idx + 1);
             }
+            $fieldType = in_array($f['type'] ?? 'text', ['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'], true)
+                ? (string) $f['type']
+                : 'text';
+            $isMobileField = in_array($key, ['mobile_number', 'phone'], true) || $fieldType === 'phone';
             $cleanFields[] = [
                 'key' => $key,
                 'label' => Str::limit($label, 120, ''),
-                'type' => in_array($f['type'] ?? 'text', ['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'], true)
-                    ? $f['type']
-                    : 'text',
+                'type' => $fieldType,
+                'width' => FormWorkflowEngine::normalizeFieldWidth($f['width'] ?? null, $fieldType, $isMobileField),
                 'required' => ! empty($f['required']),
                 'hidden' => ! empty($f['hidden']),
                 'allow_prefill' => array_key_exists('allow_prefill', $f) ? ! empty($f['allow_prefill']) : true,

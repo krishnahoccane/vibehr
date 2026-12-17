@@ -5,6 +5,7 @@ import {
   CONDITION_OPERATOR_LABELS,
   ConditionOperator,
   EntryWorkflowStatus,
+  FORM_FIELD_WIDTH_OPTIONS,
   FormAttachmentMeta,
   FormConfirmationRule,
   FormEntryRecord,
@@ -17,9 +18,11 @@ import {
   StepHighlight,
   WorkflowActivityRecord,
   evaluateConditionRule,
+  getFieldColSpanClass,
   getSafeAllowedExtensions,
   interpolateMergeTags,
   mapIncomingWebhookPayload,
+  normalizeFieldWidth,
   resolveFormQueryPrefill,
 } from './formsWorkflowData.ts';
 
@@ -1135,10 +1138,10 @@ export function renderFormSettingsView(
         </div>
 
         <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 class="text-base font-bold text-slate-900">Form Fields (${form.fields.length})</h2>
-              <p class="text-xs text-slate-500">Field keys power conditional logic, URL query prefill, frontend visibility, editable workflow fields, and webhook mappings.</p>
+              <p class="text-xs text-slate-500">Drag fields by <span class="font-mono font-bold text-slate-700">⋮⋮</span> (or use ↑/↓) to reorder, and set each field's column width (Full, 1/2, 1/3, 1/4).</p>
             </div>
             <button type="button" data-action="add-form-field" data-form-id="${form.id}"
               class="px-3 py-1.5 rounded-lg brand-btn-primary text-xs font-semibold">
@@ -1146,24 +1149,53 @@ export function renderFormSettingsView(
             </button>
           </div>
 
-          <div class="space-y-2.5">
+          <div id="preview-fields-editor-list" data-form-id="${form.id}" class="space-y-2.5">
             ${form.fields
-              .map(
-                (field, idx) => `
-              <div class="space-y-2.5 rounded-lg p-3 border ${field.hidden ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}">
+              .map((field, idx) => {
+                const isMobOtp =
+                  (form.slug === 'job-application' || form.category === 'recruitment') &&
+                  (field.key === 'mobile_number' || field.key === 'phone' || field.type === 'phone');
+                const widthVal = normalizeFieldWidth(field.width, field.type, isMobOtp);
+                return `
+              <div data-field-card="1" data-form-id="${form.id}" data-idx="${idx}"
+                class="space-y-2.5 rounded-lg p-3 border transition-all ${field.hidden ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${field.hidden ? 'border-amber-200/80' : 'border-slate-200/80'}">
+                  <div class="flex items-center gap-2">
+                    <span data-field-drag-handle="1" title="Drag to reorder field"
+                      class="inline-flex items-center justify-center px-1.5 py-0.5 rounded border border-slate-300 bg-white text-slate-500 hover:text-slate-800 hover:border-slate-400 cursor-grab active:cursor-grabbing select-none text-xs font-bold leading-none">⋮⋮</span>
+                    <span class="text-[11px] font-mono font-semibold text-slate-500">#${String(idx + 1).padStart(2, '0')}</span>
+                    <span class="text-xs font-semibold text-slate-800">${esc(field.label)}</span>
+                    <span class="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">${widthVal === 'full' ? 'Full Width' : widthVal}</span>
+                    ${field.hidden ? '<span class="text-[10px] font-semibold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">Hidden on Frontend</span>' : ''}
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="inline-flex items-center rounded border border-slate-300 bg-white overflow-hidden">
+                      <button type="button" data-action="move-form-field" data-dir="up" data-form-id="${form.id}" data-idx="${idx}"
+                        ${idx === 0 ? 'disabled' : ''} title="Move field up"
+                        class="px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:opacity-35 disabled:cursor-not-allowed">&uarr;</button>
+                      <button type="button" data-action="move-form-field" data-dir="down" data-form-id="${form.id}" data-idx="${idx}"
+                        ${idx === form.fields.length - 1 ? 'disabled' : ''} title="Move field down"
+                        class="px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 border-l border-slate-200 disabled:opacity-35 disabled:cursor-not-allowed">&darr;</button>
+                    </div>
+                    <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" data-field-bool="required" data-form-id="${form.id}" data-idx="${idx}" ${field.required ? 'checked' : ''} />
+                      Req
+                    </label>
+                    <button type="button" data-action="delete-form-field" data-form-id="${form.id}" data-idx="${idx}"
+                      ${form.fields.length <= 1 ? 'disabled' : ''}
+                      class="text-xs font-semibold text-rose-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed">Remove</button>
+                  </div>
+                </div>
                 <div class="grid grid-cols-12 gap-2 items-center">
                   <div class="col-span-6 md:col-span-2">
                     <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Field Key</label>
                     <input data-field-edit="key" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.key)}" class="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white" />
                   </div>
                   <div class="col-span-6 md:col-span-3">
-                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5 flex items-center justify-between">
-                      <span>Label</span>
-                      ${field.hidden ? '<span class="text-[10px] font-semibold text-amber-800 bg-amber-100 px-1.5 rounded">Hidden on Frontend</span>' : ''}
-                    </label>
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Label</label>
                     <input data-field-edit="label" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.label)}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
                   </div>
-                  <div class="col-span-5 md:col-span-2">
+                  <div class="col-span-6 md:col-span-2">
                     <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Input Type</label>
                     <select data-field-edit="type" data-form-id="${form.id}" data-idx="${idx}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
                       ${(['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'] as FormFieldDef['type'][])
@@ -1174,16 +1206,17 @@ export function renderFormSettingsView(
                         .join('')}
                     </select>
                   </div>
-                  <div class="col-span-5 md:col-span-3">
+                  <div class="col-span-6 md:col-span-2">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Field Size</label>
+                    <select data-field-edit="width" data-form-id="${form.id}" data-idx="${idx}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
+                      ${FORM_FIELD_WIDTH_OPTIONS.map(
+                        (opt) => `<option value="${opt.value}" ${widthVal === opt.value ? 'selected' : ''}>${opt.label}</option>`
+                      ).join('')}
+                    </select>
+                  </div>
+                  <div class="col-span-12 md:col-span-3">
                     <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">${field.type === 'file' ? 'Allowed File Types (comma sep, optional)' : 'Options (comma sep)'}</label>
                     <input data-field-edit="options" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.options)}" placeholder="${field.type === 'file' ? 'pdf, doc, docx, png, jpg' : 'Option A, Option B'}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
-                  </div>
-                  <div class="col-span-2 md:col-span-2 flex items-center justify-end gap-2 pt-3">
-                    <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
-                      <input type="checkbox" data-field-bool="required" data-form-id="${form.id}" data-idx="${idx}" ${field.required ? 'checked' : ''} />
-                      Req
-                    </label>
-                    <button type="button" data-action="delete-form-field" data-form-id="${form.id}" data-idx="${idx}" class="text-xs font-semibold text-rose-600 hover:underline">Remove</button>
                   </div>
                 </div>
                 <div class="grid grid-cols-12 gap-2 items-center pt-2 border-t ${field.hidden ? 'border-amber-200/80' : 'border-slate-200/80'}">
@@ -1207,9 +1240,37 @@ export function renderFormSettingsView(
                   </div>
                 </div>
               </div>
-            `
-              )
+            `;
+              })
               .join('')}
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold uppercase tracking-wide text-slate-600">Live Layout Preview (Visible Fields)</span>
+              <span class="text-[11px] text-slate-500">12-column responsive grid</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
+              ${(() => {
+                const visiblePreview = form.fields.filter((f) => !f.hidden);
+                if (visiblePreview.length === 0) {
+                  return '<div class="md:col-span-12 text-xs text-slate-500 italic">All fields are hidden on the frontend.</div>';
+                }
+                return visiblePreview
+                  .map((f) => {
+                    const isMobOtp =
+                      (form.slug === 'job-application' || form.category === 'recruitment') &&
+                      (f.key === 'mobile_number' || f.key === 'phone' || f.type === 'phone');
+                    const widthVal = normalizeFieldWidth(f.width, f.type, isMobOtp);
+                    const colSpan = getFieldColSpanClass(f, isMobOtp);
+                    return `<div class="${colSpan} rounded border border-slate-200 bg-white px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                      <span class="font-medium text-slate-800 truncate">${esc(f.label)}${f.required ? ' <span class="text-rose-600">*</span>' : ''}</span>
+                      <span class="text-[10px] font-mono text-slate-500 shrink-0">${widthVal === 'full' ? '1/1' : widthVal}</span>
+                    </div>`;
+                  })
+                  .join('');
+              })()}
+            </div>
           </div>
         </div>
       </div>
@@ -2225,11 +2286,11 @@ export function renderFormSubmitView(
         ${hiddenFields
           .map((field) => `<input type="hidden" name="${esc(field.key)}" value="${esc(prefills[field.key] ?? '')}" />`)
           .join('')}
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
           ${visibleFields
             .map((field) => {
               const prefill = prefills[field.key] ?? '';
-              const fullWidth = field.type === 'textarea';
+              const colSpanClass = getFieldColSpanClass(field);
               const reqAttr = field.required ? 'required' : '';
               let inputHtml = '';
               if (field.type === 'textarea') {
@@ -2258,7 +2319,7 @@ export function renderFormSubmitView(
                 inputHtml = `<input type="${htmlType}" name="${esc(field.key)}" value="${esc(prefill)}" ${reqAttr} class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />`;
               }
               return `
-                <div class="${fullWidth ? 'md:col-span-2' : ''}">
+                <div class="${colSpanClass}">
                   <label class="block text-xs font-semibold text-slate-700 mb-1">
                     ${esc(field.label)} ${field.required ? '<span class="text-rose-600">*</span>' : ''}
                   </label>

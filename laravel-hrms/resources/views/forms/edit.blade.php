@@ -154,13 +154,23 @@
 
             {{-- Form Fields Builder --}}
             <div class="pt-4 border-t border-slate-200 space-y-3">
-                <div class="flex items-center justify-between">
-                    <h2 class="font-display text-sm font-semibold text-slate-900">Form Fields</h2>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="font-display text-sm font-semibold text-slate-900">Form Fields</h2>
+                        <p class="text-[11px] text-slate-500">Drag fields by the grip handle to arrange order, and choose each field's width (Full, 1/2, 1/3, or 1/4).</p>
+                    </div>
                     @if($canManage)
                         <button type="button" id="btn-add-field" class="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium rounded-md">+ Add Field</button>
                     @endif
                 </div>
                 <div id="fields-editor-list" class="space-y-2.5"></div>
+                <div class="rounded-md border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-semibold uppercase tracking-wide text-slate-500">Live Layout Preview (Visible Fields)</span>
+                        <span class="text-slate-400">12-column responsive grid</span>
+                    </div>
+                    <div id="fields-layout-preview" class="grid grid-cols-1 md:grid-cols-12 gap-2"></div>
+                </div>
             </div>
 
             {{-- Workflow Status Page Display Configuration --}}
@@ -198,24 +208,64 @@
         (function(){
             const input = document.getElementById('fields-json-input');
             const list = document.getElementById('fields-editor-list');
+            const layoutPreview = document.getElementById('fields-layout-preview');
             const addBtn = document.getElementById('btn-add-field');
             let fields = JSON.parse(input.value || '[]');
+            let dragFromIdx = null;
             const esc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
             const slug = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
-            function sync(){ input.value = JSON.stringify(fields); }
+            const validWidths = ['full', '1/2', '1/3', '1/4'];
+            const widthLabels = { 'full': 'Full Width (1/1)', '1/2': '1/2 Width', '1/3': '1/3 Width', '1/4': '1/4 Width' };
+            const widthClasses = { 'full': 'md:col-span-12', '1/2': 'md:col-span-6', '1/3': 'md:col-span-4', '1/4': 'md:col-span-3' };
+            function resolveWidth(f){
+                if (f && validWidths.includes(f.width)) return f.width;
+                const isMob = f && (f.key === 'mobile_number' || f.key === 'phone' || f.type === 'phone');
+                return (f && (f.type === 'textarea' || f.type === 'file' || isMob)) ? 'full' : '1/2';
+            }
+            fields = fields.map(f => ({ ...f, width: resolveWidth(f) }));
+            function renderLayoutPreview(){
+                if (!layoutPreview) return;
+                const visible = fields.filter(f => !f.hidden);
+                if (visible.length === 0) {
+                    layoutPreview.innerHTML = '<div class="md:col-span-12 text-xs text-slate-400 italic py-2">All fields are hidden on the frontend.</div>';
+                    return;
+                }
+                layoutPreview.innerHTML = visible.map(f => {
+                    const w = resolveWidth(f);
+                    return `<div class="${widthClasses[w] || 'md:col-span-6'} bg-white border border-slate-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                        <span class="font-medium text-slate-800 truncate">${esc(f.label || f.key)}${f.required ? ' <span class="text-red-500">*</span>' : ''}</span>
+                        <span class="font-mono text-[10px] text-slate-400 shrink-0">${esc(w === 'full' ? '1/1' : w)}</span>
+                    </div>`;
+                }).join('');
+            }
+            function sync(){ input.value = JSON.stringify(fields); renderLayoutPreview(); }
             const typeLabels = {text:'text',email:'email',phone:'phone',textarea:'textarea',select:'select',number:'number',date:'date',url:'url',checkbox:'checkbox',file:'file (File Upload)'};
             function render(){
                 list.innerHTML = fields.map((f, i) => {
                     const isFile = f.type === 'file';
                     const isHidden = Boolean(f.hidden);
                     const allowPrefill = f.allow_prefill === undefined ? true : Boolean(f.allow_prefill);
-                    const optLabel = isFile ? 'Allowed File Types (comma-sep, optional)' : 'Options (comma-sep for select)';
+                    const w = resolveWidth(f);
+                    const optLabel = isFile ? 'Allowed File Types (comma sep, optional)' : 'Options (comma-sep for select)';
                     const optPlaceholder = isFile ? 'pdf, doc, docx, png, jpg' : 'Opt 1, Opt 2';
                     return `
-                    <div class="border ${isHidden ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/50'} rounded-md p-3 space-y-2.5" data-idx="${i}">
+                    <div class="border ${isHidden ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/50'} rounded-md p-3 space-y-2.5 transition-colors" data-idx="${i}">
+                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+                            <div class="flex items-center gap-2">
+                                <span data-drag-handle="1" title="Drag to reorder field" class="inline-flex items-center justify-center px-1.5 py-1 rounded border border-slate-300 bg-white text-slate-500 hover:text-slate-800 cursor-grab active:cursor-grabbing select-none font-mono text-xs">&#8942;&#8942;</span>
+                                <span class="font-mono text-[11px] font-semibold text-slate-500">#${String(i + 1).padStart(2, '0')}</span>
+                                <span class="text-xs font-semibold text-slate-800">${esc(f.label || 'Untitled Field')}</span>
+                                ${isHidden ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">Hidden on Frontend</span>' : ''}
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" data-act="up" ${i === 0 ? 'disabled' : ''} title="Move Up" class="px-2 py-0.5 text-[11px] border border-slate-300 bg-white rounded text-slate-600 hover:bg-slate-100 disabled:opacity-35">&uarr;</button>
+                                <button type="button" data-act="down" ${i === fields.length - 1 ? 'disabled' : ''} title="Move Down" class="px-2 py-0.5 text-[11px] border border-slate-300 bg-white rounded text-slate-600 hover:bg-slate-100 disabled:opacity-35">&darr;</button>
+                                <button type="button" data-act="rm" class="px-2 py-0.5 text-[11px] border border-red-200 text-red-700 bg-white rounded hover:bg-red-50">Del</button>
+                            </div>
+                        </div>
                         <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
                             <div class="md:col-span-3">
-                                <label class="block text-[10px] text-slate-500">Field Label ${isHidden ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Hidden on Frontend</span>' : ''}</label>
+                                <label class="block text-[10px] text-slate-500">Field Label</label>
                                 <input type="text" data-k="label" value="${esc(f.label)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
                             </div>
                             <div class="md:col-span-2">
@@ -228,13 +278,18 @@
                                     ${['text','email','phone','textarea','select','number','date','url','checkbox','file'].map(t => `<option value="${t}" ${f.type===t?'selected':''}>${typeLabels[t] || t}</option>`).join('')}
                                 </select>
                             </div>
-                            <div class="md:col-span-3">
+                            <div class="md:col-span-2">
+                                <label class="block text-[10px] text-slate-500">Field Size</label>
+                                <select data-k="width" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                                    ${validWidths.map(opt => `<option value="${opt}" ${w===opt?'selected':''}>${widthLabels[opt]}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="md:col-span-2">
                                 <label class="block text-[10px] text-slate-500">${optLabel}</label>
                                 <input type="text" data-k="options" value="${esc(f.options || '')}" placeholder="${optPlaceholder}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
                             </div>
-                            <div class="md:col-span-2 flex items-center justify-end gap-2 pt-3">
+                            <div class="md:col-span-1 flex items-center justify-end pt-3">
                                 <label class="inline-flex items-center gap-1 text-[11px]" title="Required on submission"><input type="checkbox" data-k="required" ${f.required?'checked':''}> Req</label>
-                                <button type="button" data-act="rm" class="px-2 py-1 text-[11px] border border-red-200 text-red-700 rounded hover:bg-red-50">Del</button>
                             </div>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center pt-2 border-t border-slate-200/70">
@@ -260,6 +315,66 @@
                 }).join('');
                 sync();
             }
+            list.addEventListener('mousedown', e => {
+                const handle = e.target.closest('[data-drag-handle]');
+                if (!handle) return;
+                const row = handle.closest('[data-idx]');
+                if (row) row.setAttribute('draggable', 'true');
+            });
+            document.addEventListener('mouseup', () => {
+                list.querySelectorAll('[draggable="true"]').forEach(el => el.removeAttribute('draggable'));
+            });
+            list.addEventListener('dragstart', e => {
+                const row = e.target.closest('[data-idx]');
+                if (!row || row.getAttribute('draggable') !== 'true') {
+                    e.preventDefault();
+                    return;
+                }
+                dragFromIdx = +row.dataset.idx;
+                row.classList.add('opacity-50');
+                if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', String(dragFromIdx));
+                }
+            });
+            list.addEventListener('dragover', e => {
+                if (dragFromIdx === null) return;
+                const row = e.target.closest('[data-idx]');
+                if (!row) return;
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                list.querySelectorAll('[data-idx]').forEach(el => el.classList.remove('ring-2', 'ring-blue-500'));
+                if (+row.dataset.idx !== dragFromIdx) {
+                    row.classList.add('ring-2', 'ring-blue-500');
+                }
+            });
+            list.addEventListener('dragleave', e => {
+                const row = e.target.closest('[data-idx]');
+                if (row) row.classList.remove('ring-2', 'ring-blue-500');
+            });
+            list.addEventListener('drop', e => {
+                if (dragFromIdx === null) return;
+                const row = e.target.closest('[data-idx]');
+                if (!row) return;
+                e.preventDefault();
+                const dropIdx = +row.dataset.idx;
+                if (!Number.isNaN(dropIdx) && dropIdx !== dragFromIdx && dragFromIdx >= 0 && dragFromIdx < fields.length) {
+                    const [moved] = fields.splice(dragFromIdx, 1);
+                    fields.splice(dropIdx, 0, moved);
+                    dragFromIdx = null;
+                    render();
+                    return;
+                }
+                dragFromIdx = null;
+                render();
+            });
+            list.addEventListener('dragend', () => {
+                dragFromIdx = null;
+                list.querySelectorAll('[data-idx]').forEach(el => {
+                    el.classList.remove('opacity-50', 'ring-2', 'ring-blue-500');
+                    el.removeAttribute('draggable');
+                });
+            });
             list.addEventListener('input', e => {
                 const row = e.target.closest('[data-idx]'); if(!row) return;
                 const i = +row.dataset.idx, k = e.target.dataset.k;
@@ -274,15 +389,29 @@
                 const row = e.target.closest('[data-idx]'); if(!row) return;
                 const i = +row.dataset.idx, k = e.target.dataset.k;
                 fields[i][k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-                if(k === 'type' || k === 'hidden'){ render(); } else { sync(); }
+                if(k === 'type' || k === 'hidden' || k === 'width'){ render(); } else { sync(); }
             });
             list.addEventListener('click', e => {
-                if(e.target.dataset.act === 'rm' && fields.length > 1){
-                    fields.splice(+e.target.closest('[data-idx]').dataset.idx, 1); render();
+                const btn = e.target.closest('[data-act]');
+                if (!btn) return;
+                const row = btn.closest('[data-idx]');
+                if (!row) return;
+                const idx = +row.dataset.idx;
+                const act = btn.dataset.act;
+                if(act === 'rm' && fields.length > 1){
+                    fields.splice(idx, 1); render();
+                } else if (act === 'up' && idx > 0) {
+                    const [m] = fields.splice(idx, 1);
+                    fields.splice(idx - 1, 0, m);
+                    render();
+                } else if (act === 'down' && idx < fields.length - 1) {
+                    const [m] = fields.splice(idx, 1);
+                    fields.splice(idx + 1, 0, m);
+                    render();
                 }
             });
             if(addBtn) addBtn.addEventListener('click', () => {
-                fields.push({key:'field_'+(fields.length+1), label:'New Field', type:'text', required:false, hidden:false, allow_prefill:true, param_name:'', options:'', default_value:''});
+                fields.push({key:'field_'+(fields.length+1), label:'New Field', type:'text', width:'1/2', required:false, hidden:false, allow_prefill:true, param_name:'', options:'', default_value:''});
                 render();
             });
             render();

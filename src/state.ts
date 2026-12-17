@@ -971,6 +971,15 @@ export function loadAppData(): AppData {
         let fields = Array.isArray(f.fields)
           ? f.fields.map((fld) => ({
               ...fld,
+              width:
+                fld.width === 'full' || fld.width === '1/2' || fld.width === '1/3' || fld.width === '1/4'
+                  ? fld.width
+                  : fld.type === 'textarea' ||
+                      fld.type === 'file' ||
+                      ((f.slug === 'job-application' || f.category === 'recruitment') &&
+                        (fld.key === 'mobile_number' || fld.key === 'phone' || fld.type === 'phone'))
+                    ? ('full' as const)
+                    : ('1/2' as const),
               hidden: typeof fld.hidden === 'boolean' ? fld.hidden : f.slug === 'job-application' && legacyHiddenDefaults.has(fld.key),
               allowPrefill: typeof fld.allowPrefill === 'boolean' ? fld.allowPrefill : fld.type !== 'file',
               paramName: typeof fld.paramName === 'string' ? fld.paramName : '',
@@ -980,9 +989,9 @@ export function loadAppData(): AppData {
           const insertAt = Math.min(3, fields.length);
           fields = [
             ...fields.slice(0, insertAt),
-            { key: 'resume', label: 'Resume / CV', type: 'file', required: true, options: 'pdf,doc,docx', defaultValue: '', hidden: false, allowPrefill: false, paramName: '' },
-            { key: 'portfolio_url', label: 'Portfolio / LinkedIn URL', type: 'url', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'portfolio' },
-            { key: 'cover_letter', label: 'Cover Note', type: 'textarea', required: false, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'note' },
+            { key: 'resume', label: 'Resume / CV', type: 'file', required: true, options: 'pdf,doc,docx', defaultValue: '', width: 'full', hidden: false, allowPrefill: false, paramName: '' },
+            { key: 'portfolio_url', label: 'Portfolio / LinkedIn URL', type: 'url', required: true, options: '', defaultValue: '', width: '1/2', hidden: false, allowPrefill: true, paramName: 'portfolio' },
+            { key: 'cover_letter', label: 'Cover Note', type: 'textarea', required: false, options: '', defaultValue: '', width: 'full', hidden: false, allowPrefill: true, paramName: 'note' },
             ...fields.slice(insertAt),
           ];
         }

@@ -15,6 +15,15 @@ export interface ConditionRule {
   value: string;
 }
 
+export type FormFieldWidth = 'full' | '1/2' | '1/3' | '1/4';
+
+export const FORM_FIELD_WIDTH_OPTIONS: Array<{ value: FormFieldWidth; label: string }> = [
+  { value: 'full', label: 'Full Width' },
+  { value: '1/2', label: '1/2 Width' },
+  { value: '1/3', label: '1/3 Width' },
+  { value: '1/4', label: '1/4 Width' },
+];
+
 export interface FormFieldDef {
   key: string;
   label: string;
@@ -22,9 +31,36 @@ export interface FormFieldDef {
   required: boolean;
   options: string;
   defaultValue: string;
+  width?: FormFieldWidth;
   hidden?: boolean;
   allowPrefill?: boolean;
   paramName?: string;
+}
+
+export function normalizeFieldWidth(
+  rawWidth: unknown,
+  fieldType: FormFieldDef['type'] = 'text',
+  isMobileOtp = false
+): FormFieldWidth {
+  if (rawWidth === 'full' || rawWidth === '1/2' || rawWidth === '1/3' || rawWidth === '1/4') {
+    return rawWidth;
+  }
+  return fieldType === 'textarea' || fieldType === 'file' || isMobileOtp ? 'full' : '1/2';
+}
+
+export function getFieldColSpanClass(field: FormFieldDef, isMobileOtp = false): string {
+  const width = normalizeFieldWidth(field.width, field.type, isMobileOtp);
+  switch (width) {
+    case 'full':
+      return 'md:col-span-12';
+    case '1/3':
+      return 'md:col-span-4';
+    case '1/4':
+      return 'md:col-span-3';
+    case '1/2':
+    default:
+      return 'md:col-span-6';
+  }
 }
 
 export const SAFE_UPLOAD_EXTENSIONS = [

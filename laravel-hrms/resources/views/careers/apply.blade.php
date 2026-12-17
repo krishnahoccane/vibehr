@@ -129,7 +129,7 @@
                 <input type="hidden" name="mobile_number" id="mobile_number" value="{{ old('mobile_number', $prefillMobileRaw) }}">
             @endif
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
                 @foreach($formFields as $field)
                     @php
                         $fKey = (string) ($field['key'] ?? '');
@@ -142,6 +142,7 @@
                         $fHidden = ! empty($field['hidden']);
                         $fVal = old("fields.{$fKey}", $prefill[$fKey] ?? ($field['default_value'] ?? ''));
                         $fOpts = array_values(array_filter(array_map('trim', explode(',', (string) ($field['options'] ?? '')))));
+                        $fColClass = \App\Services\FormWorkflowEngine::fieldWidthColClass($field, $fKey === $mobileFieldKey);
                     @endphp
 
                     @if($fHidden)
@@ -149,7 +150,7 @@
                             <input type="hidden" name="fields[{{ $fKey }}]" value="{{ $fVal }}">
                         @endif
                     @elseif($fKey === $mobileFieldKey)
-                        <div class="md:col-span-2 border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
+                        <div class="{{ $fColClass }} border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
                             <div class="flex items-center justify-between gap-2">
                                 <label for="local_mobile_number" class="block text-xs font-semibold text-slate-800">
                                     {{ $fLabel }} @if($fReq || $otpRequired)<span class="text-red-600">*</span>@endif
@@ -193,7 +194,7 @@
                             @endif
                         </div>
                     @else
-                        <div class="{{ $fType === 'textarea' ? 'md:col-span-2' : '' }}">
+                        <div class="{{ $fColClass }}">
                             <label for="fld_{{ $fKey }}" class="block text-xs font-medium text-slate-700 mb-1">
                                 {{ $fLabel }}
                                 @if($fReq)<span class="text-red-600">*</span>@else<span class="text-slate-400 font-normal">(Optional)</span>@endif

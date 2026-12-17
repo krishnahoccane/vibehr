@@ -39,6 +39,7 @@ import {
   createDefaultStep,
   createSampleAttachmentDataUrl,
   generateWebhookToken,
+  getFieldColSpanClass,
   getSafeAllowedExtensions,
   resolveFormQueryPrefill,
   type AutomationStepType,
@@ -2803,7 +2804,7 @@ function renderCareersApplyView(): string {
                 ? `<div class="rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
                     All fields on this application form are configured as hidden or system-managed. Click submit to send your application.
                   </div>`
-                : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                : `<div class="grid grid-cols-1 md:grid-cols-12 gap-4">
                     ${visibleFields
                       .map((f) => {
                         const fieldName = `field__${f.key}`;
@@ -2812,7 +2813,7 @@ function renderCareersApplyView(): string {
 
                         if (mobileFieldKey && f.key === mobileFieldKey) {
                           return `
-                            <div class="md:col-span-2 border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
+                            <div class="${getFieldColSpanClass(f, true)} border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
                               <input type="hidden" name="${esc(fieldName)}" id="apply-full-mobile" value="${esc(fullPhone)}" />
                               <div class="flex items-center justify-between gap-2">
                                 <label class="block text-xs font-semibold text-slate-800">${esc(f.label)} ${f.required ? '<span class="text-red-600">*</span>' : ''}</label>
@@ -2851,7 +2852,7 @@ function renderCareersApplyView(): string {
                           `;
                         }
 
-                        const fullWidth = f.type === 'textarea' || f.type === 'file';
+                        const colSpanClass = getFieldColSpanClass(f);
                         let inputMarkup = '';
                         if (f.type === 'textarea') {
                           inputMarkup = `<textarea name="${esc(fieldName)}" rows="3" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(prefill)}</textarea>`;
@@ -2876,7 +2877,7 @@ function renderCareersApplyView(): string {
                           inputMarkup = `<input type="${htmlType}" name="${esc(fieldName)}" value="${esc(prefill)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />`;
                         }
 
-                        return `<div class="${fullWidth ? 'md:col-span-2' : ''}">
+                        return `<div class="${colSpanClass}">
                           <label class="block text-xs font-medium text-slate-700 mb-1">
                             ${esc(f.label)} ${f.required ? '<span class="text-red-600">*</span>' : '<span class="text-slate-400 font-normal">(Optional)</span>'}
                           </label>
@@ -3757,6 +3758,7 @@ document.addEventListener('click', (event) => {
           required: false,
           options: '',
           defaultValue: '',
+          width: '1/2',
           hidden: false,
           allowPrefill: true,
           paramName: '',
@@ -3769,6 +3771,18 @@ document.addEventListener('click', (event) => {
       const idx = Number(actionEl.dataset.idx ?? -1);
       if (f && idx >= 0 && f.fields.length > 1) {
         f.fields.splice(idx, 1);
+        saveAppData(appData);
+        render();
+      }
+    } else if (action === 'move-form-field') {
+      const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
+      const idx = Number(actionEl.dataset.idx ?? -1);
+      const dir = actionEl.dataset.dir;
+      const swap = dir === 'up' ? idx - 1 : idx + 1;
+      if (f && idx >= 0 && swap >= 0 && swap < f.fields.length) {
+        const tmp = f.fields[idx];
+        f.fields[idx] = f.fields[swap];
+        f.fields[swap] = tmp;
         saveAppData(appData);
         render();
       }
@@ -4109,7 +4123,7 @@ document.addEventListener('change', (event) => {
     if (f && f.fields[idx] && key) {
       (f.fields[idx] as unknown as Record<string, unknown>)[key] = (target as HTMLInputElement).value;
       saveAppData(appData);
-      if (key === 'type') render();
+      if (key === 'type' || key === 'width') render();
     }
   } else if (target.hasAttribute('data-field-bool')) {
     const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
@@ -4877,9 +4891,9 @@ document.addEventListener('submit', async (event) => {
       status: 'active',
       isSystem: false,
       fields: [
-        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
-        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
-        { key: 'details', label: 'Request Details', type: 'textarea', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
+        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '', width: '1/2', hidden: false, allowPrefill: true, paramName: '' },
+        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '', width: '1/2', hidden: false, allowPrefill: true, paramName: '' },
+        { key: 'details', label: 'Request Details', type: 'textarea', required: true, options: '', defaultValue: '', width: 'full', hidden: false, allowPrefill: true, paramName: '' },
       ],
       submissionSettings: {
         requireAuth: false,
@@ -5125,6 +5139,110 @@ document.addEventListener('submit', async (event) => {
     showToast(res.message, 'success');
     return;
   }
+});
+
+let draggingFieldInfo: { formId: number; idx: number } | null = null;
+
+function clearFieldDragHighlights(): void {
+  document.querySelectorAll<HTMLElement>('[data-field-card]').forEach((el) => {
+    el.classList.remove('ring-2', 'ring-blue-500', 'border-blue-400', 'opacity-60');
+  });
+}
+
+document.addEventListener('mousedown', (event) => {
+  const target = event.target as HTMLElement | null;
+  const handle = target?.closest('[data-field-drag-handle]');
+  if (!handle) return;
+  const card = handle.closest<HTMLElement>('[data-field-card]');
+  if (card) {
+    card.setAttribute('draggable', 'true');
+  }
+});
+
+document.addEventListener('mouseup', () => {
+  if (draggingFieldInfo) return;
+  document.querySelectorAll<HTMLElement>('[data-field-card][draggable="true"]').forEach((el) => {
+    el.removeAttribute('draggable');
+  });
+});
+
+document.addEventListener('dragstart', (event) => {
+  const card = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-field-card]');
+  if (!card) return;
+  if (card.getAttribute('draggable') !== 'true') {
+    event.preventDefault();
+    return;
+  }
+  const formId = Number(card.dataset.formId ?? 0);
+  const idx = Number(card.dataset.idx ?? -1);
+  if (!formId || idx < 0) return;
+  draggingFieldInfo = { formId, idx };
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(idx));
+  }
+  requestAnimationFrame(() => {
+    card.classList.add('opacity-60');
+  });
+});
+
+document.addEventListener('dragover', (event) => {
+  if (!draggingFieldInfo) return;
+  const card = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-field-card]');
+  if (!card) return;
+  if (Number(card.dataset.formId ?? 0) !== draggingFieldInfo.formId) return;
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move';
+  }
+  document.querySelectorAll<HTMLElement>('[data-field-card]').forEach((el) => {
+    if (el !== card) el.classList.remove('ring-2', 'ring-blue-500', 'border-blue-400');
+  });
+  if (Number(card.dataset.idx ?? -1) !== draggingFieldInfo.idx) {
+    card.classList.add('ring-2', 'ring-blue-500', 'border-blue-400');
+  }
+});
+
+document.addEventListener('dragleave', (event) => {
+  if (!draggingFieldInfo) return;
+  const card = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-field-card]');
+  if (!card) return;
+  const related = event.relatedTarget as Node | null;
+  if (!related || !card.contains(related)) {
+    card.classList.remove('ring-2', 'ring-blue-500', 'border-blue-400');
+  }
+});
+
+document.addEventListener('drop', (event) => {
+  if (!draggingFieldInfo) return;
+  const card = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-field-card]');
+  if (!card) return;
+  const targetFormId = Number(card.dataset.formId ?? 0);
+  const targetIdx = Number(card.dataset.idx ?? -1);
+  if (targetFormId !== draggingFieldInfo.formId || targetIdx < 0) return;
+  event.preventDefault();
+
+  const sourceIdx = draggingFieldInfo.idx;
+  const form = appData.forms.find((x) => x.id === targetFormId);
+  draggingFieldInfo = null;
+  clearFieldDragHighlights();
+
+  if (form && sourceIdx >= 0 && sourceIdx < form.fields.length && targetIdx !== sourceIdx) {
+    const [moved] = form.fields.splice(sourceIdx, 1);
+    if (moved) {
+      form.fields.splice(targetIdx, 0, moved);
+      saveAppData(appData);
+      render();
+    }
+  }
+});
+
+document.addEventListener('dragend', () => {
+  draggingFieldInfo = null;
+  clearFieldDragHighlights();
+  document.querySelectorAll<HTMLElement>('[data-field-card][draggable="true"]').forEach((el) => {
+    el.removeAttribute('draggable');
+  });
 });
 
 render();

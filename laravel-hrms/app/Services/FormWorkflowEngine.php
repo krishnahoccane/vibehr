@@ -1676,6 +1676,31 @@ class FormWorkflowEngine
     /**
      * Stores an uploaded form file safely on the private local disk using a randomized filename.
      */
+    public static function normalizeFieldWidth(mixed $width, string $type = 'text', bool $isMobileOtp = false): string
+    {
+        if (is_string($width) && in_array($width, ['full', '1/2', '1/3', '1/4'], true)) {
+            return $width;
+        }
+
+        return ($type === 'textarea' || $type === 'file' || $isMobileOtp) ? 'full' : '1/2';
+    }
+
+    public static function fieldWidthColClass(array $field, bool $isMobileOtp = false): string
+    {
+        $width = self::normalizeFieldWidth(
+            $field['width'] ?? null,
+            (string) ($field['type'] ?? 'text'),
+            $isMobileOtp
+        );
+
+        return match ($width) {
+            'full' => 'md:col-span-12',
+            '1/3' => 'md:col-span-4',
+            '1/4' => 'md:col-span-3',
+            default => 'md:col-span-6',
+        };
+    }
+
     public static function storeUploadedFormFile(UploadedFile $file, int $formId): string
     {
         return (string) $file->store("form-uploads/{$formId}", 'local');
