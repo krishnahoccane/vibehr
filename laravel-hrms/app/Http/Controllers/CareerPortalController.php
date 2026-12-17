@@ -14,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Throwable;
 
@@ -35,35 +36,28 @@ class CareerPortalController extends Controller
         return view('careers.index', compact('jobs', 'companyName'));
     }
 
-    private const STANDARD_APPLY_FIELD_KEYS = [
-        'full_name',
-        'email',
-        'mobile_number',
-        'phone',
-        'portfolio_url',
-        'cover_letter',
-        'job_title',
-        'department',
-        'tracking_code',
-    ];
-
     /**
-     * @return array<int, array<string, mixed>>
+     * Identifies the primary visible mobile/phone field key to pair with Country ISD + OTP widget, if present.
+     *
+     * @param  array<int, array<string, mixed>>  $fields
      */
-    private function extractExtraFormFields(?HrmsForm $form): array
+    private function resolveMobileFieldKey(array $fields): ?string
     {
-        if (! $form) {
-            return [];
+        foreach ($fields as $field) {
+            if (! empty($field['hidden'])) {
+                continue;
+            }
+            $key = (string) ($field['key'] ?? '');
+            $type = (string) ($field['type'] ?? 'text');
+            if ($key !== '' && ($key === 'mobile_number' || $key === 'phone' || $type === 'phone')) {
+                return $key;
+            }
         }
 
-        return array_values(array_filter($form->fields(), function ($field) {
-            $key = strtolower(trim((string) ($field['key'] ?? '')));
-
-            return $key !== '' && ! in_array($key, self::STANDARD_APPLY_FIELD_KEYS, true);
-        }));
+        return null;
     }
 
-    public function show(JobPosting $job): View
+    public function show(JobPosting $job, Request $request): View
     {
         abort_unless($job->isActive(), 404);
         WorkflowService::ensureSchema();
@@ -71,9 +65,29 @@ class CareerPortalController extends Controller
 
         $firebaseConfig = Setting::firebasePublicConfig();
         $applicationForm = $job->resolvedApplicationForm();
-        $extraFormFields = $this->extractExtraFormFields($applicationForm);
+        $formFields = $applicationForm ? $applicationForm->fields() : [];
+        $mobileFieldKey = $this->resolveMobileFieldKey($formFields);
+        $formSettings = $applicationForm ? $applicationForm->submissionSettings() : [];
+        $otpRequired = $mobileFieldKey !== null
+            && ! empty($firebaseConfig['enabled'])
+            && ! empty($formSettings['require_mobile_otp']);
 
-        return view('careers.apply', compact('job', 'firebaseConfig', 'applicationForm', 'extraFormFields'));
+        $prefill = $applicationForm
+            ? FormWorkflowEngine::resolveQueryPrefillValues($applicationForm, $request, [
+                'job_title' => $job->title,
+                'department' => $job->department,
+            ])
+            : [];
+
+        return view('careers.apply', compact(
+            'job',
+            'firebaseConfig',
+            'applicationForm',
+            'formFields',
+            'mobileFieldKey',
+            'otpRequired',
+            'prefill'
+        ));
     }
 
     /**
@@ -146,60 +160,75 @@ class CareerPortalController extends Controller
     }
 
     /**
-     * Submits a candidate application after verifying the Firebase Phone Auth OTP ID token
-     * (or accepting a phone number that has already been verified).
+     * Submits a candidate application driven dynamically by the job's selected Job Application Form.
      */
     public function apply(Request $request, JobPosting $job): RedirectResponse
     {
         abort_unless($job->isActive(), 404);
 
-        $otpRequired = Setting::getValue('firebase_otp_enabled', '1') === '1';
-
-        $normalizedMobile = $this->normalizePhoneNumber(
-            $request->input('mobile_number'),
-            $request->input('country_code'),
-            $request->input('local_mobile_number')
-        );
-
-        $request->merge(['mobile_number' => $normalizedMobile]);
-
-        $alreadyVerified = $this->isMobileAlreadyVerified($request, $normalizedMobile);
-
         WorkflowService::ensureSchema();
         FormWorkflowEngine::ensureSchemaAndDefaults();
+
         $appForm = $job->resolvedApplicationForm();
-        $extraFormFields = $this->extractExtraFormFields($appForm);
+        $formFields = $appForm ? $appForm->fields() : [];
+        $mobileFieldKey = $this->resolveMobileFieldKey($formFields);
+        $formSettings = $appForm ? $appForm->submissionSettings() : [];
+        $otpEnabledGlobal = Setting::getValue('firebase_otp_enabled', '1') === '1';
+        $otpRequired = $mobileFieldKey !== null
+            && $otpEnabledGlobal
+            && ! empty($formSettings['require_mobile_otp']);
 
-        $rules = [
-            'full_name' => ['required', 'string', 'max:140'],
-            'email' => ['required', 'email', 'max:160'],
-            'country_code' => ['required', 'string', 'regex:/^\+\d{1,4}$/'],
-            'local_mobile_number' => ['required', 'string', 'regex:/^[\d\s\-()]{6,15}$/'],
-            'mobile_number' => ['required', 'string', 'regex:/^\+\d{7,16}$/'],
-            'firebase_id_token' => [($otpRequired && ! $alreadyVerified) ? 'required' : 'nullable', 'string'],
-            'portfolio_url' => ['required', 'url', 'max:255'],
-            'resume' => ['required', 'file', 'mimes:pdf,doc,docx', 'max:5120'],
-            'cover_letter' => ['nullable', 'string', 'max:2500'],
-        ];
+        $normalizedMobile = '';
+        $alreadyVerified = false;
+        if ($mobileFieldKey !== null) {
+            $normalizedMobile = $this->normalizePhoneNumber(
+                $request->input('mobile_number'),
+                $request->input('country_code'),
+                $request->input('local_mobile_number')
+            );
+            $request->merge(['mobile_number' => $normalizedMobile]);
+            $alreadyVerified = $this->isMobileAlreadyVerified($request, $normalizedMobile);
+        }
 
-        $customMessages = [
-            'country_code.required' => 'Please select a country ISD code.',
-            'local_mobile_number.required' => 'Please enter your mobile number.',
-            'local_mobile_number.regex' => 'Please enter a valid mobile number (6 to 15 digits).',
-            'firebase_id_token.required' => 'Please verify your mobile number via OTP before submitting.',
-            'resume.required' => 'Please upload your Resume / CV (PDF, DOC, or DOCX).',
-            'portfolio_url.required' => 'Please enter your Portfolio or LinkedIn URL.',
-        ];
+        $rules = [];
+        $customMessages = [];
 
-        foreach ($extraFormFields as $field) {
+        foreach ($formFields as $field) {
             $key = (string) ($field['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
             $label = (string) ($field['label'] ?? $key);
             $type = (string) ($field['type'] ?? 'text');
-            $fieldRules = [! empty($field['required']) ? 'required' : 'nullable'];
+            $isHidden = ! empty($field['hidden']);
+            $isRequired = ! empty($field['required']);
+
+            if ($isHidden) {
+                $rules["fields.{$key}"] = ['nullable', 'string', 'max:2000'];
+                continue;
+            }
+
+            if ($key === $mobileFieldKey) {
+                $mobileReq = ($isRequired || $otpRequired) ? 'required' : 'nullable';
+                $rules['country_code'] = [$mobileReq, 'string', 'regex:/^\+\d{1,4}$/'];
+                $rules['local_mobile_number'] = [$mobileReq, 'string', 'regex:/^[\d\s\-()]{6,15}$/'];
+                $rules['mobile_number'] = [$mobileReq, 'string', 'regex:/^\+\d{7,16}$/'];
+                $rules['firebase_id_token'] = [($otpRequired && ! $alreadyVerified) ? 'required' : 'nullable', 'string'];
+
+                $customMessages['country_code.required'] = 'Please select a country ISD code.';
+                $customMessages['local_mobile_number.required'] = "Please enter your {$label}.";
+                $customMessages['local_mobile_number.regex'] = "Please enter a valid {$label} (6 to 15 digits).";
+                $customMessages['firebase_id_token.required'] = 'Please verify your mobile number via OTP before submitting.';
+                continue;
+            }
+
+            $fieldRules = [$isRequired ? 'required' : 'nullable'];
             if ($type === 'email') {
                 $fieldRules[] = 'email';
+                $fieldRules[] = 'max:180';
             } elseif ($type === 'url') {
                 $fieldRules[] = 'url';
+                $fieldRules[] = 'max:500';
             } elseif ($type === 'number') {
                 $fieldRules[] = 'numeric';
             } elseif ($type === 'date') {
@@ -209,20 +238,21 @@ class CareerPortalController extends Controller
                 $fieldRules[] = 'file';
                 $fieldRules[] = 'mimes:' . implode(',', $allowedExt);
                 $fieldRules[] = 'max:10240';
-                $customMessages["custom_fields.{$key}.mimes"] = "{$label} must be an allowed file type (" . implode(', ', $allowedExt) . ').';
-                $customMessages["custom_fields.{$key}.max"] = "{$label} may not be larger than 10 MB.";
+                $customMessages["fields.{$key}.mimes"] = "{$label} must be an allowed file type (" . implode(', ', $allowedExt) . ').';
+                $customMessages["fields.{$key}.max"] = "{$label} may not be larger than 10 MB.";
             } else {
                 $fieldRules[] = 'string';
-                $fieldRules[] = 'max:2000';
+                $fieldRules[] = 'max:2500';
             }
-            $rules["custom_fields.{$key}"] = $fieldRules;
-            $customMessages["custom_fields.{$key}.required"] = "Please complete {$label}.";
+
+            $rules["fields.{$key}"] = $fieldRules;
+            $customMessages["fields.{$key}.required"] = "Please complete {$label}.";
         }
 
         $data = $request->validate($rules, $customMessages);
 
         $firebaseUid = null;
-        $verifiedMobile = $data['mobile_number'];
+        $verifiedMobile = $normalizedMobile;
 
         if ($otpRequired) {
             if ($alreadyVerified && empty($data['firebase_id_token'])) {
@@ -252,33 +282,102 @@ class CareerPortalController extends Controller
             }
         }
 
-        if (JobApplication::where('job_posting_id', $job->id)->where('mobile_number', $verifiedMobile)->exists()) {
+        if ($mobileFieldKey !== null && $verifiedMobile !== '' && JobApplication::where('job_posting_id', $job->id)->where('mobile_number', $verifiedMobile)->exists()) {
             return back()->withInput()->withErrors([
-                'mobile_number' => 'An application for this role already exists with this verified mobile number.',
+                'mobile_number' => 'An application for this role already exists with this mobile number.',
             ]);
         }
 
-        $resumePath = $request->file('resume')->store('resumes', 'public');
+        $rawFields = is_array($data['fields'] ?? null) ? $data['fields'] : [];
+        $submittedFormValues = [];
+        $firstFilePath = null;
+        $resumePath = null;
+        $firstEmail = '';
+        $firstText = '';
+        $firstPhone = $verifiedMobile;
+
+        foreach ($formFields as $field) {
+            $key = (string) ($field['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            $type = (string) ($field['type'] ?? 'text');
+            $isHidden = ! empty($field['hidden']);
+
+            if ($key === $mobileFieldKey) {
+                $submittedFormValues[$key] = $verifiedMobile;
+                continue;
+            }
+
+            if ($type === 'file' && ! $isHidden) {
+                if ($request->hasFile("fields.{$key}") && $appForm) {
+                    $stored = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$key}"), $appForm->id);
+                    $submittedFormValues[$key] = $stored;
+                    if ($firstFilePath === null) {
+                        $firstFilePath = $stored;
+                    }
+                    if ($key === 'resume' && $resumePath === null) {
+                        $resumePath = $stored;
+                    }
+                } else {
+                    $submittedFormValues[$key] = '';
+                }
+            } else {
+                $val = trim((string) ($rawFields[$key] ?? ''));
+                $submittedFormValues[$key] = $val;
+                if ($type === 'email' && $firstEmail === '' && $val !== '') {
+                    $firstEmail = $val;
+                }
+                if ($type === 'text' && $firstText === '' && $val !== '' && ! $isHidden) {
+                    $firstText = $val;
+                }
+                if ($type === 'phone' && $firstPhone === '' && $val !== '') {
+                    $firstPhone = $val;
+                }
+            }
+        }
+
+        $applicantName = ($submittedFormValues['full_name'] ?? '') !== ''
+            ? $submittedFormValues['full_name']
+            : (($submittedFormValues['name'] ?? '') !== '' ? $submittedFormValues['name'] : ($firstText !== '' ? $firstText : 'Candidate'));
+        $applicantEmail = ($submittedFormValues['email'] ?? '') !== '' ? $submittedFormValues['email'] : $firstEmail;
+        $applicantMobile = $firstPhone !== '' ? $firstPhone : ('N/A-' . strtoupper(Str::random(6)));
+        $applicantPortfolio = $submittedFormValues['portfolio_url'] ?? $submittedFormValues['linkedin_url'] ?? $submittedFormValues['website'] ?? null;
+        $applicantCoverLetter = $submittedFormValues['cover_letter'] ?? $submittedFormValues['cover_note'] ?? null;
+        $applicantResume = $resumePath ?? $firstFilePath;
+
         $jobWorkflow = WorkflowService::forJob($job);
         $initialStage = WorkflowService::initialStage($jobWorkflow);
         $initialStatusKey = (string) ($initialStage['key'] ?? 'applied');
 
-        $application = DB::transaction(function () use ($job, $data, $verifiedMobile, $otpRequired, $alreadyVerified, $firebaseUid, $resumePath, $initialStatusKey) {
+        $application = DB::transaction(function () use (
+            $job,
+            $applicantName,
+            $applicantEmail,
+            $applicantMobile,
+            $otpRequired,
+            $alreadyVerified,
+            $firebaseUid,
+            $applicantPortfolio,
+            $applicantResume,
+            $applicantCoverLetter,
+            $initialStatusKey
+        ) {
             $app = JobApplication::create([
                 'tracking_code' => JobApplication::generateTrackingCode(),
                 'job_posting_id' => $job->id,
-                'full_name' => $data['full_name'],
-                'email' => $data['email'],
-                'mobile_number' => $verifiedMobile,
+                'full_name' => Str::limit($applicantName, 140, ''),
+                'email' => Str::limit($applicantEmail, 160, ''),
+                'mobile_number' => Str::limit($applicantMobile, 24, ''),
                 'mobile_verified' => $otpRequired || $alreadyVerified,
                 'firebase_uid' => $firebaseUid,
                 'mobile_verified_at' => ($otpRequired || $alreadyVerified) ? now() : null,
                 'experience_years' => 0,
                 'current_company' => null,
                 'expected_salary' => null,
-                'portfolio_url' => $data['portfolio_url'],
-                'resume_path' => $resumePath,
-                'cover_letter' => $data['cover_letter'] ?? null,
+                'portfolio_url' => $applicantPortfolio ?: null,
+                'resume_path' => $applicantResume,
+                'cover_letter' => $applicantCoverLetter ?: null,
                 'status' => $initialStatusKey,
             ]);
 
@@ -299,34 +398,12 @@ class CareerPortalController extends Controller
         $confirmationMessage = "Application received. Your tracking ID is {$application->tracking_code}.";
         try {
             if ($appForm) {
-                $rawCustom = is_array($data['custom_fields'] ?? null) ? $data['custom_fields'] : [];
-                $submittedCustom = [];
-                foreach ($extraFormFields as $ef) {
-                    $efKey = (string) ($ef['key'] ?? '');
-                    if ($efKey === '') {
-                        continue;
-                    }
-                    if (($ef['type'] ?? '') === 'file') {
-                        if ($request->hasFile("custom_fields.{$efKey}")) {
-                            $submittedCustom[$efKey] = FormWorkflowEngine::storeUploadedFormFile(
-                                $request->file("custom_fields.{$efKey}"),
-                                $appForm->id
-                            );
-                        } else {
-                            $submittedCustom[$efKey] = '';
-                        }
-                    } else {
-                        $submittedCustom[$efKey] = $rawCustom[$efKey] ?? '';
-                    }
-                }
-                $formPayload = array_merge($submittedCustom, [
-                    'full_name' => $application->full_name,
-                    'email' => $application->email,
-                    'mobile_number' => $application->mobile_number,
-                    'job_title' => $job->title,
-                    'department' => $job->department,
-                    'portfolio_url' => $application->portfolio_url,
-                    'cover_letter' => $application->cover_letter ?? '',
+                $formPayload = array_merge($submittedFormValues, [
+                    'full_name' => $submittedFormValues['full_name'] ?? $application->full_name,
+                    'email' => $submittedFormValues['email'] ?? $application->email,
+                    'mobile_number' => $submittedFormValues['mobile_number'] ?? $application->mobile_number,
+                    'job_title' => ($submittedFormValues['job_title'] ?? '') !== '' ? $submittedFormValues['job_title'] : $job->title,
+                    'department' => ($submittedFormValues['department'] ?? '') !== '' ? $submittedFormValues['department'] : $job->department,
                     'tracking_code' => $application->tracking_code,
                 ]);
 
@@ -334,7 +411,7 @@ class CareerPortalController extends Controller
                     'job_posting_id' => $job->id,
                     'job_application_id' => $application->id,
                     'submitter_name' => $application->full_name,
-                    'submitter_email' => $application->email,
+                    'submitter_email' => $application->email ?: ($appForm->submitterEmail ?? ''),
                 ]);
 
                 $conf = $wfResult['confirmation'] ?? [];

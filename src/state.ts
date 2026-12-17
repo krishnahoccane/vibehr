@@ -946,10 +946,37 @@ export function loadAppData(): AppData {
     if (!Array.isArray(parsed.forms) || parsed.forms.length === 0) {
       parsed.forms = createSeedForms(parsed.settings.companyName || 'Your Company');
     } else {
-      parsed.forms = parsed.forms.map((f) => ({
-        ...f,
-        incomingWebhooks: Array.isArray(f.incomingWebhooks) ? f.incomingWebhooks : [],
-      }));
+      const legacyHiddenDefaults = new Set(['job_title', 'department', 'recruiter_notes', 'proposed_salary']);
+      parsed.forms = parsed.forms.map((f) => {
+        const subSettings = {
+          ...(f.submissionSettings || {}),
+          allowQueryPrefill: f.submissionSettings?.allowQueryPrefill ?? true,
+        };
+        let fields = Array.isArray(f.fields)
+          ? f.fields.map((fld) => ({
+              ...fld,
+              hidden: typeof fld.hidden === 'boolean' ? fld.hidden : f.slug === 'job-application' && legacyHiddenDefaults.has(fld.key),
+              allowPrefill: typeof fld.allowPrefill === 'boolean' ? fld.allowPrefill : fld.type !== 'file',
+              paramName: typeof fld.paramName === 'string' ? fld.paramName : '',
+            }))
+          : [];
+        if (f.slug === 'job-application' && !fields.some((fld) => fld.key === 'resume') && !fields.some((fld) => fld.key === 'portfolio_url')) {
+          const insertAt = Math.min(3, fields.length);
+          fields = [
+            ...fields.slice(0, insertAt),
+            { key: 'resume', label: 'Resume / CV', type: 'file', required: true, options: 'pdf,doc,docx', defaultValue: '', hidden: false, allowPrefill: false, paramName: '' },
+            { key: 'portfolio_url', label: 'Portfolio / LinkedIn URL', type: 'url', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'portfolio' },
+            { key: 'cover_letter', label: 'Cover Note', type: 'textarea', required: false, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'note' },
+            ...fields.slice(insertAt),
+          ];
+        }
+        return {
+          ...f,
+          fields,
+          submissionSettings: subSettings,
+          incomingWebhooks: Array.isArray(f.incomingWebhooks) ? f.incomingWebhooks : [],
+        };
+      });
     }
     if (!Array.isArray(parsed.formEntries) || !Array.isArray(parsed.workflowActivities)) {
       const seedWf = createSeedFormEntries();

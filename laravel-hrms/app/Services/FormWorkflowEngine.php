@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Models\WorkflowActivityLog;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -147,6 +148,7 @@ class FormWorkflowEngine
 
             self::ensurePermissions();
             self::ensureDefaultForms();
+            self::migrateJobApplicationFormFieldsOnce();
         } catch (Throwable) {
             // Safe fallback before installer completes DB connection.
         }
@@ -198,15 +200,16 @@ class FormWorkflowEngine
             'status' => 'active',
             'is_system' => true,
             'fields_json' => [
-                ['key' => 'full_name', 'label' => 'Full Name', 'type' => 'text', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'email', 'label' => 'Email Address', 'type' => 'email', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'mobile_number', 'label' => 'Verified Mobile Number', 'type' => 'phone', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'job_title', 'label' => 'Applied Position', 'type' => 'text', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'department', 'label' => 'Department', 'type' => 'text', 'required' => false, 'options' => '', 'default_value' => ''],
-                ['key' => 'portfolio_url', 'label' => 'Portfolio / LinkedIn URL', 'type' => 'url', 'required' => true, 'options' => '', 'default_value' => ''],
-                ['key' => 'cover_letter', 'label' => 'Cover Note', 'type' => 'textarea', 'required' => false, 'options' => '', 'default_value' => ''],
-                ['key' => 'recruiter_notes', 'label' => 'Recruiter Evaluation Notes', 'type' => 'textarea', 'required' => false, 'options' => '', 'default_value' => ''],
-                ['key' => 'proposed_salary', 'label' => 'Proposed Offer Package', 'type' => 'text', 'required' => false, 'options' => '', 'default_value' => ''],
+                ['key' => 'full_name', 'label' => 'Full Name', 'type' => 'text', 'required' => true, 'hidden' => false, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'email', 'label' => 'Email Address', 'type' => 'email', 'required' => true, 'hidden' => false, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'mobile_number', 'label' => 'Mobile Number', 'type' => 'phone', 'required' => true, 'hidden' => false, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'resume', 'label' => 'Resume / CV', 'type' => 'file', 'required' => true, 'hidden' => false, 'allow_prefill' => false, 'param_name' => '', 'options' => 'pdf,doc,docx', 'default_value' => ''],
+                ['key' => 'portfolio_url', 'label' => 'Portfolio / LinkedIn URL', 'type' => 'url', 'required' => true, 'hidden' => false, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'cover_letter', 'label' => 'Cover Note', 'type' => 'textarea', 'required' => false, 'hidden' => false, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'job_title', 'label' => 'Applied Position', 'type' => 'text', 'required' => false, 'hidden' => true, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'department', 'label' => 'Department', 'type' => 'text', 'required' => false, 'hidden' => true, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'recruiter_notes', 'label' => 'Recruiter Evaluation Notes', 'type' => 'textarea', 'required' => false, 'hidden' => true, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
+                ['key' => 'proposed_salary', 'label' => 'Proposed Offer Package', 'type' => 'text', 'required' => false, 'hidden' => true, 'allow_prefill' => true, 'param_name' => '', 'options' => '', 'default_value' => ''],
             ],
             'submission_settings_json' => [
                 'require_auth' => false,
@@ -215,6 +218,7 @@ class FormWorkflowEngine
                 'max_entries' => null,
                 'submit_button_label' => 'Submit Application',
                 'save_partial_enabled' => false,
+                'allow_query_prefill' => true,
             ],
             'confirmations_json' => [
                 [
@@ -1677,6 +1681,119 @@ class FormWorkflowEngine
     public static function storeUploadedFormFile(UploadedFile $file, int $formId): string
     {
         return (string) $file->store("form-uploads/{$formId}", 'local');
+    }
+
+    /**
+     * Resolves prefill values for every field of a form from URL query parameters and base defaults.
+     *
+     * @param  array<string, mixed>  $baseDefaults
+     * @return array<string, string>
+     */
+    public static function resolveQueryPrefillValues(HrmsForm $form, Request $request, array $baseDefaults = []): array
+    {
+        $settings = $form->submissionSettings();
+        $formAllowsPrefill = ! array_key_exists('allow_query_prefill', $settings) || ! empty($settings['allow_query_prefill']);
+        $resolved = [];
+
+        foreach ($baseDefaults as $bk => $bv) {
+            if (is_scalar($bv)) {
+                $resolved[(string) $bk] = (string) $bv;
+            }
+        }
+
+        foreach ($form->fields() as $field) {
+            $key = (string) ($field['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+
+            $type = (string) ($field['type'] ?? 'text');
+            $val = array_key_exists($key, $resolved)
+                ? $resolved[$key]
+                : (string) ($field['default_value'] ?? '');
+
+            $fieldAllowsPrefill = ! array_key_exists('allow_prefill', $field) || ! empty($field['allow_prefill']);
+            if ($formAllowsPrefill && $fieldAllowsPrefill && $type !== 'file') {
+                $paramName = trim((string) ($field['param_name'] ?? ''));
+                $queryRaw = null;
+                if ($paramName !== '' && $request->query->has($paramName)) {
+                    $queryRaw = $request->query($paramName);
+                } elseif ($request->query->has($key)) {
+                    $queryRaw = $request->query($key);
+                }
+
+                if ($queryRaw !== null) {
+                    $val = self::sanitizeIncomingValue($queryRaw, $type);
+                }
+            }
+
+            $resolved[$key] = $val;
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * One-time idempotent migration for legacy installations whose seeded Job Application Form
+     * predated the dynamic file-upload resume field and per-field hidden flags.
+     */
+    private static function migrateJobApplicationFormFieldsOnce(): void
+    {
+        if (! Schema::hasTable('settings') || ! Schema::hasTable('hrms_forms')) {
+            return;
+        }
+        if (Setting::getValue('migrated_job_app_fields_v2', '') === '1') {
+            return;
+        }
+
+        $form = HrmsForm::where('slug', 'job-application')->first();
+        if ($form) {
+            $fields = $form->fields();
+            $hasResume = collect($fields)->contains(fn ($f) => ($f['key'] ?? '') === 'resume' || ($f['type'] ?? '') === 'file');
+            $internalHiddenKeys = ['job_title', 'department', 'recruiter_notes', 'proposed_salary'];
+            $updated = [];
+
+            foreach ($fields as $f) {
+                $k = (string) ($f['key'] ?? '');
+                if (! array_key_exists('hidden', $f)) {
+                    $f['hidden'] = in_array($k, $internalHiddenKeys, true);
+                }
+                if ($k === 'job_title') {
+                    $f['required'] = false;
+                }
+                if (! array_key_exists('allow_prefill', $f)) {
+                    $f['allow_prefill'] = ($f['type'] ?? 'text') !== 'file';
+                }
+                if (! array_key_exists('param_name', $f)) {
+                    $f['param_name'] = '';
+                }
+                $updated[] = $f;
+                if ($k === 'mobile_number' && ! $hasResume) {
+                    $updated[] = [
+                        'key' => 'resume',
+                        'label' => 'Resume / CV',
+                        'type' => 'file',
+                        'required' => true,
+                        'hidden' => false,
+                        'allow_prefill' => false,
+                        'param_name' => '',
+                        'options' => 'pdf,doc,docx',
+                        'default_value' => '',
+                    ];
+                    $hasResume = true;
+                }
+            }
+
+            $sub = $form->submissionSettings();
+            $sub['allow_query_prefill'] = true;
+
+            $form->update([
+                'fields_json' => $updated,
+                'submission_settings_json' => $sub,
+            ]);
+        }
+
+        Setting::setValue('migrated_job_app_fields_v2', '1', 'forms');
     }
 
     /**

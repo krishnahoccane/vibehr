@@ -65,6 +65,7 @@ class HrmsForm extends Model
             'max_entries' => null,
             'submit_button_label' => 'Submit Form',
             'save_partial_enabled' => false,
+            'allow_query_prefill' => true,
         ], is_array($this->submission_settings_json) ? $this->submission_settings_json : []);
     }
 

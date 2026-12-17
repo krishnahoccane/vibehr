@@ -19,6 +19,7 @@ import {
   getSafeAllowedExtensions,
   interpolateMergeTags,
   mapIncomingWebhookPayload,
+  resolveFormQueryPrefill,
 } from './formsWorkflowData.ts';
 
 export type FormSettingsTab = 'submission' | 'confirmations' | 'notifications' | 'workflow' | 'webhooks';
@@ -1031,15 +1032,19 @@ export function renderFormSettingsView(
               <input type="number" min="0" data-form-sub="maxEntries" data-form-id="${form.id}" value="${form.submissionSettings.maxEntries ?? ''}" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
             </div>
           </div>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-3 pt-2">
             ${[
               ['requireAuth', 'Require Login'],
               ['requireMobileOtp', 'Require Mobile OTP'],
               ['allowResubmission', 'Allow Resubmission'],
               ['savePartialEnabled', 'Save Draft / Partial'],
+              ['allowQueryPrefill', 'URL Query Prefill'],
             ]
               .map(([k, label]) => {
-                const checked = Boolean((form.submissionSettings as Record<string, unknown>)[k]);
+                const checked =
+                  k === 'allowQueryPrefill'
+                    ? form.submissionSettings.allowQueryPrefill !== false
+                    : Boolean((form.submissionSettings as Record<string, unknown>)[k]);
                 return `<label class="flex items-center gap-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 cursor-pointer">
                   <input type="checkbox" data-form-sub-bool="${k}" data-form-id="${form.id}" ${checked ? 'checked' : ''} class="rounded border-slate-300" />
                   <span>${label}</span>
@@ -1047,13 +1052,29 @@ export function renderFormSettingsView(
               })
               .join('')}
           </div>
+          ${(() => {
+            const samplePairs = form.fields
+              .filter((fld) => fld.allowPrefill !== false && fld.type !== 'file')
+              .slice(0, 3)
+              .map((fld) => `${(fld.paramName || fld.key).trim() || fld.key}=${encodeURIComponent(fld.defaultValue || `sample_${fld.key}`)}`);
+            const sampleQs = samplePairs.length > 0 ? `?${samplePairs.join('&')}` : `?${form.fields[0]?.key || 'field'}=value`;
+            return `
+              <div class="rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span class="font-semibold">Query String Prefill Format:</span>
+                  <code class="ml-1 font-mono bg-white/80 px-1.5 py-0.5 rounded border border-blue-200">${esc(sampleQs)}</code>
+                </div>
+                <span class="text-[11px] text-blue-700">Matches custom <strong>URL Query Param</strong> or field key automatically.</span>
+              </div>
+            `;
+          })()}
         </div>
 
         <div class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
           <div class="flex items-center justify-between">
             <div>
               <h2 class="text-base font-bold text-slate-900">Form Fields (${form.fields.length})</h2>
-              <p class="text-xs text-slate-500">Field keys power conditional logic, merge tags, editable workflow fields, and webhook mappings.</p>
+              <p class="text-xs text-slate-500">Field keys power conditional logic, URL query prefill, frontend visibility, editable workflow fields, and webhook mappings.</p>
             </div>
             <button type="button" data-action="add-form-field" data-form-id="${form.id}"
               class="px-3 py-1.5 rounded-lg brand-btn-primary text-xs font-semibold">
@@ -1065,36 +1086,61 @@ export function renderFormSettingsView(
             ${form.fields
               .map(
                 (field, idx) => `
-              <div class="grid grid-cols-12 gap-2 items-center bg-slate-50 border border-slate-200 rounded-lg p-3">
-                <div class="col-span-6 md:col-span-2">
-                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Field Key</label>
-                  <input data-field-edit="key" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.key)}" class="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white" />
+              <div class="space-y-2.5 rounded-lg p-3 border ${field.hidden ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}">
+                <div class="grid grid-cols-12 gap-2 items-center">
+                  <div class="col-span-6 md:col-span-2">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Field Key</label>
+                    <input data-field-edit="key" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.key)}" class="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white" />
+                  </div>
+                  <div class="col-span-6 md:col-span-3">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5 flex items-center justify-between">
+                      <span>Label</span>
+                      ${field.hidden ? '<span class="text-[10px] font-semibold text-amber-800 bg-amber-100 px-1.5 rounded">Hidden on Frontend</span>' : ''}
+                    </label>
+                    <input data-field-edit="label" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.label)}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
+                  </div>
+                  <div class="col-span-5 md:col-span-2">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Input Type</label>
+                    <select data-field-edit="type" data-form-id="${form.id}" data-idx="${idx}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
+                      ${(['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'] as FormFieldDef['type'][])
+                        .map(
+                          (t) =>
+                            `<option value="${t}" ${field.type === t ? 'selected' : ''}>${t === 'file' ? 'file (File Upload)' : t}</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </div>
+                  <div class="col-span-5 md:col-span-3">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">${field.type === 'file' ? 'Allowed File Types (comma sep, optional)' : 'Options (comma sep)'}</label>
+                    <input data-field-edit="options" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.options)}" placeholder="${field.type === 'file' ? 'pdf, doc, docx, png, jpg' : 'Option A, Option B'}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
+                  </div>
+                  <div class="col-span-2 md:col-span-2 flex items-center justify-end gap-2 pt-3">
+                    <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" data-field-bool="required" data-form-id="${form.id}" data-idx="${idx}" ${field.required ? 'checked' : ''} />
+                      Req
+                    </label>
+                    <button type="button" data-action="delete-form-field" data-form-id="${form.id}" data-idx="${idx}" class="text-xs font-semibold text-rose-600 hover:underline">Remove</button>
+                  </div>
                 </div>
-                <div class="col-span-6 md:col-span-3">
-                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Label</label>
-                  <input data-field-edit="label" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.label)}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
-                </div>
-                <div class="col-span-5 md:col-span-2">
-                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Input Type</label>
-                  <select data-field-edit="type" data-form-id="${form.id}" data-idx="${idx}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white">
-                    ${(['text', 'email', 'phone', 'textarea', 'select', 'number', 'date', 'url', 'checkbox', 'file'] as FormFieldDef['type'][])
-                      .map(
-                        (t) =>
-                          `<option value="${t}" ${field.type === t ? 'selected' : ''}>${t === 'file' ? 'file (File Upload)' : t}</option>`
-                      )
-                      .join('')}
-                  </select>
-                </div>
-                <div class="col-span-5 md:col-span-3">
-                  <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">${field.type === 'file' ? 'Allowed File Types (comma sep, optional)' : 'Options (comma sep) / Default'}</label>
-                  <input data-field-edit="options" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.options)}" placeholder="${field.type === 'file' ? 'pdf, doc, docx, png, jpg' : 'Option A, Option B'}" class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
-                </div>
-                <div class="col-span-2 md:col-span-2 flex items-center justify-end gap-2 pt-3">
-                  <label class="flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer">
-                    <input type="checkbox" data-field-bool="required" data-form-id="${form.id}" data-idx="${idx}" ${field.required ? 'checked' : ''} />
-                    Req
-                  </label>
-                  <button type="button" data-action="delete-form-field" data-form-id="${form.id}" data-idx="${idx}" class="text-xs font-semibold text-rose-600 hover:underline">Remove</button>
+                <div class="grid grid-cols-12 gap-2 items-center pt-2 border-t ${field.hidden ? 'border-amber-200/80' : 'border-slate-200/80'}">
+                  <div class="col-span-6 md:col-span-4">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">Default Value (fallback if not in URL)</label>
+                    <input data-field-edit="defaultValue" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.defaultValue)}" placeholder="Static default..." class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white" />
+                  </div>
+                  <div class="col-span-6 md:col-span-3">
+                    <label class="block text-[10px] font-semibold text-slate-500 mb-0.5">URL Query Param (blank = field key)</label>
+                    <input data-field-edit="paramName" data-form-id="${form.id}" data-idx="${idx}" value="${esc(field.paramName ?? '')}" placeholder="${esc(field.key)}" class="w-full px-2 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white" />
+                  </div>
+                  <div class="col-span-12 md:col-span-5 flex flex-wrap items-center gap-4 pt-3">
+                    <label class="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" data-field-bool="hidden" data-form-id="${form.id}" data-idx="${idx}" ${field.hidden ? 'checked' : ''} />
+                      <span>Hide on Frontend</span>
+                    </label>
+                    <label class="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                      <input type="checkbox" data-field-bool="allowPrefill" data-form-id="${form.id}" data-idx="${idx}" ${field.allowPrefill !== false ? 'checked' : ''} />
+                      <span>Allow URL Query Prefill</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             `
@@ -2014,12 +2060,14 @@ export function renderFormSubmitView(
   data: AppData,
   formId: number,
   parentEntryId: number | null,
-  lastConfirmation: FormConfirmationResult | null
+  lastConfirmation: FormConfirmationResult | null,
+  previewQueryStr = ''
 ): string {
   const form = data.forms.find((f) => f.id === formId) ?? data.forms[0];
   if (!form) return `<div class="bg-white p-6 rounded-xl border">Form not found.</div>`;
 
   const parentEntry = parentEntryId ? data.formEntries.find((e) => e.id === parentEntryId) : undefined;
+  const prefills = resolveFormQueryPrefill(form, previewQueryStr, parentEntry?.data ?? {});
 
   if (lastConfirmation) {
     return `
@@ -2066,6 +2114,14 @@ export function renderFormSubmitView(
     `;
   }
 
+  const hiddenFields = form.fields.filter((f) => f.hidden && f.type !== 'file');
+  const visibleFields = form.fields.filter((f) => !f.hidden);
+  const sampleQuery = form.fields
+    .filter((f) => f.allowPrefill !== false && f.type !== 'file')
+    .slice(0, 3)
+    .map((f) => `${(f.paramName || f.key).trim() || f.key}=${encodeURIComponent(f.defaultValue || `sample_${f.key}`)}`)
+    .join('&');
+
   return `
     <div class="max-w-3xl mx-auto space-y-5">
       <div class="flex items-center justify-between">
@@ -2081,6 +2137,17 @@ export function renderFormSubmitView(
       </div>
 
       ${
+        form.submissionSettings?.allowQueryPrefill !== false
+          ? `<form id="preview-query-prefill-form" class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-slate-700">URL Query Prefill Tester:</span>
+              <input type="text" name="queryStr" value="${esc(previewQueryStr)}" placeholder="?${esc(sampleQuery || 'email=user@company.com')}" class="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">Apply Query Params</button>
+              ${sampleQuery ? `<button type="button" data-action="apply-sample-query" data-query="?${esc(sampleQuery)}" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100">Use Sample</button>` : ''}
+            </form>`
+          : ''
+      }
+
+      ${
         parentEntry
           ? `
         <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900">
@@ -2091,10 +2158,13 @@ export function renderFormSubmitView(
       }
 
       <form id="dynamic-hrms-submit-form" data-form-id="${form.id}" data-parent-entry-id="${parentEntryId ?? ''}" class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+        ${hiddenFields
+          .map((field) => `<input type="hidden" name="${esc(field.key)}" value="${esc(prefills[field.key] ?? '')}" />`)
+          .join('')}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${form.fields
+          ${visibleFields
             .map((field) => {
-              const prefill = parentEntry?.data[field.key] ?? field.defaultValue ?? '';
+              const prefill = prefills[field.key] ?? '';
               const fullWidth = field.type === 'textarea';
               const reqAttr = field.required ? 'required' : '';
               let inputHtml = '';
@@ -2111,7 +2181,7 @@ export function renderFormSubmitView(
                 </select>`;
               } else if (field.type === 'checkbox') {
                 inputHtml = `<label class="flex items-center gap-2 text-sm text-slate-700 pt-1">
-                  <input type="checkbox" name="${esc(field.key)}" value="Yes" ${prefill === 'Yes' ? 'checked' : ''} />
+                  <input type="checkbox" name="${esc(field.key)}" value="Yes" ${prefill === 'Yes' ? 'checked' : ''} ${reqAttr} />
                   <span>Yes / Confirmed</span>
                 </label>`;
               } else if (field.type === 'file') {

@@ -173,6 +173,9 @@ class FormController extends Controller
                     ? $f['type']
                     : 'text',
                 'required' => ! empty($f['required']),
+                'hidden' => ! empty($f['hidden']),
+                'allow_prefill' => array_key_exists('allow_prefill', $f) ? ! empty($f['allow_prefill']) : true,
+                'param_name' => preg_replace('/[^a-zA-Z0-9_\-]/', '', trim((string) ($f['param_name'] ?? ''))) ?? '',
                 'options' => trim((string) ($f['options'] ?? '')),
                 'default_value' => trim((string) ($f['default_value'] ?? '')),
             ];
@@ -189,6 +192,7 @@ class FormController extends Controller
                 'require_mobile_otp' => $request->boolean('require_mobile_otp'),
                 'allow_resubmission' => $request->boolean('allow_resubmission'),
                 'save_partial_enabled' => $request->boolean('save_partial_enabled'),
+                'allow_query_prefill' => $request->boolean('allow_query_prefill', true),
                 'max_entries' => $data['max_entries'] ?? null,
                 'submit_button_label' => trim((string) ($data['submit_button_label'] ?? 'Submit Form')) ?: 'Submit Form',
             ],
@@ -489,6 +493,8 @@ class FormController extends Controller
             }
         }
 
+        $prefill = FormWorkflowEngine::resolveQueryPrefillValues($form, $request, $prefill);
+
         return view('forms.submit', compact('form', 'prefill', 'parentEntry'));
     }
 
@@ -516,6 +522,12 @@ class FormController extends Controller
                 continue;
             }
             $label = (string) ($field['label'] ?? $key);
+            $isHidden = ! empty($field['hidden']);
+            if ($isHidden) {
+                $rules['fields.' . $key] = ['nullable', 'string', 'max:2000'];
+                continue;
+            }
+
             $fieldRules = [! empty($field['required']) ? 'required' : 'nullable'];
             if (($field['type'] ?? '') === 'email') {
                 $fieldRules[] = 'email';

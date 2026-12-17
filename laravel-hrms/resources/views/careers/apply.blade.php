@@ -48,7 +48,30 @@
         ['code' => '+94', 'iso' => 'LK', 'name' => 'Sri Lanka'],
         ['code' => '+977', 'iso' => 'NP', 'name' => 'Nepal'],
     ];
-    $selectedCountryCode = old('country_code', '+91');
+    $prefillMobileRaw = $mobileFieldKey ? (string) ($prefill[$mobileFieldKey] ?? '') : '';
+    $rawQueryCountryCode = request()->query('country_code', '+91');
+    $defaultCountryCode = is_string($rawQueryCountryCode) && preg_match('/^\+\d{1,4}$/', trim($rawQueryCountryCode))
+        ? trim($rawQueryCountryCode)
+        : '+91';
+    if ($prefillMobileRaw !== '' && str_starts_with($prefillMobileRaw, '+')) {
+        $sortedCountryCodes = $countryCodes;
+        usort($sortedCountryCodes, static fn ($a, $b) => strlen($b['code']) <=> strlen($a['code']));
+        foreach ($sortedCountryCodes as $ccItem) {
+            if (str_starts_with($prefillMobileRaw, $ccItem['code'])) {
+                $defaultCountryCode = $ccItem['code'];
+                break;
+            }
+        }
+    }
+    $rawOldCountryCode = old('country_code', $defaultCountryCode);
+    $selectedCountryCode = is_string($rawOldCountryCode) ? $rawOldCountryCode : $defaultCountryCode;
+    $rawOldLocal = old('local_mobile_number', '');
+    $prefillLocalMobile = is_string($rawOldLocal) ? $rawOldLocal : '';
+    if ($prefillLocalMobile === '' && $prefillMobileRaw !== '') {
+        $prefillLocalMobile = str_starts_with($prefillMobileRaw, $selectedCountryCode)
+            ? ltrim(substr($prefillMobileRaw, strlen($selectedCountryCode)))
+            : $prefillMobileRaw;
+    }
 @endphp
 
 @section('content')
@@ -101,130 +124,113 @@
 
         <form id="application-form" method="POST" action="{{ route('careers.apply', $job->slug) }}" enctype="multipart/form-data" class="space-y-5">
             @csrf
-            <input type="hidden" name="firebase_id_token" id="firebase_id_token" value="{{ old('firebase_id_token') }}">
-            <input type="hidden" name="mobile_number" id="mobile_number" value="{{ old('mobile_number') }}">
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                    <label for="full_name" class="block text-xs font-medium text-slate-700 mb-1">Full Name <span class="text-red-600">*</span></label>
-                    <input type="text" id="full_name" name="full_name" value="{{ old('full_name') }}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
-                </div>
-                <div>
-                    <label for="email" class="block text-xs font-medium text-slate-700 mb-1">Email Address <span class="text-red-600">*</span></label>
-                    <input type="email" id="email" name="email" value="{{ old('email') }}" required class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
-                </div>
-            </div>
-
-            {{-- Mobile Number with Country ISD Selector + Firebase OTP Verification --}}
-            <div class="border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                    <label for="local_mobile_number" class="block text-xs font-semibold text-slate-800">Mobile Number <span class="text-red-600">*</span></label>
-                    <span id="otp-status" class="text-xs font-medium {{ $firebaseConfig['enabled'] ? 'text-amber-700' : 'text-slate-500' }}">
-                        {{ $firebaseConfig['enabled'] ? 'Verification Required' : 'OTP Optional' }}
-                    </span>
-                </div>
-
-                <div class="flex flex-col sm:flex-row gap-2">
-                    <select name="country_code" id="country_code" required aria-label="Country ISD Code" class="sm:w-44 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono text-slate-800">
-                        @foreach($countryCodes as $c)
-                            <option value="{{ $c['code'] }}" @selected($selectedCountryCode === $c['code'] && ($c['iso'] !== 'CA' || old('country_code') === null))>
-                                {{ $c['iso'] }} ({{ $c['code'] }}) — {{ $c['name'] }}
-                            </option>
-                        @endforeach
-                    </select>
-                    <input type="tel" name="local_mobile_number" id="local_mobile_number" value="{{ old('local_mobile_number') }}" required inputmode="numeric" placeholder="9876543210" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono">
-                    @if($firebaseConfig['enabled'])
-                        <button type="button" id="send-otp-btn" class="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">
-                            Send OTP
-                        </button>
-                    @endif
-                    <span id="mobile-verified-badge" class="hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-md whitespace-nowrap">
-                        <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                            <path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.25-3.25a1 1 0 011.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.414 0z" clip-rule="evenodd" />
-                        </svg>
-                        Verified
-                    </span>
-                </div>
-                <div id="recaptcha-container"></div>
-
-                @if($firebaseConfig['enabled'])
-                    <div id="otp-verify-row" class="hidden flex gap-2 pt-1">
-                        <input type="text" id="otp_code" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit SMS code" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono">
-                        <button type="button" id="verify-otp-btn" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">
-                            Verify Code
-                        </button>
-                    </div>
-                    <p id="otp-feedback" class="text-xs text-slate-600"></p>
-                @endif
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                    <label for="resume" class="block text-xs font-medium text-slate-700 mb-1">Resume / CV (PDF, DOC, DOCX — max 5MB) <span class="text-red-600">*</span></label>
-                    <input type="file" id="resume" name="resume" accept=".pdf,.doc,.docx" required class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700">
-                </div>
-                <div>
-                    <label for="portfolio_url" class="block text-xs font-medium text-slate-700 mb-1">Portfolio / LinkedIn URL <span class="text-red-600">*</span></label>
-                    <input type="url" id="portfolio_url" name="portfolio_url" value="{{ old('portfolio_url') }}" required placeholder="https://linkedin.com/in/..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
-                </div>
-            </div>
-
-            <div>
-                <label for="cover_letter" class="block text-xs font-medium text-slate-700 mb-1">Cover Note <span class="text-slate-400 font-normal">(Optional)</span></label>
-                <textarea id="cover_letter" name="cover_letter" rows="4" placeholder="Add a short note if you would like to share extra context..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ old('cover_letter') }}</textarea>
-            </div>
-
-            @if(!empty($extraFormFields))
-                <div class="pt-4 border-t border-slate-200 space-y-4">
-                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Additional Application Questions</div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        @foreach($extraFormFields as $ef)
-                            @php
-                                $efKey = (string) ($ef['key'] ?? '');
-                                $efLabel = (string) ($ef['label'] ?? $efKey);
-                                $efType = (string) ($ef['type'] ?? 'text');
-                                $efReq = ! empty($ef['required']);
-                                $efVal = old("custom_fields.{$efKey}", $ef['default_value'] ?? '');
-                                $efOpts = array_values(array_filter(array_map('trim', explode(',', (string) ($ef['options'] ?? '')))));
-                            @endphp
-                            <div class="{{ $efType === 'textarea' ? 'md:col-span-2' : '' }}">
-                                <label for="cf_{{ $efKey }}" class="block text-xs font-medium text-slate-700 mb-1">
-                                    {{ $efLabel }} @if($efReq)<span class="text-red-600">*</span>@endif
-                                </label>
-                                @if($efType === 'textarea')
-                                    <textarea id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" rows="3" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ $efVal }}</textarea>
-                                @elseif($efType === 'select')
-                                    <select id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
-                                        <option value="">-- Select --</option>
-                                        @foreach($efOpts as $opt)
-                                            <option value="{{ $opt }}" {{ $efVal === $opt ? 'selected' : '' }}>{{ $opt }}</option>
-                                        @endforeach
-                                    </select>
-                                @elseif($efType === 'checkbox')
-                                    <label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
-                                        <input type="checkbox" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="Yes" {{ $efVal === 'Yes' ? 'checked' : '' }} {{ $efReq ? 'required' : '' }} class="rounded border-slate-300">
-                                        <span>Yes / Confirmed</span>
-                                    </label>
-                                @elseif($efType === 'file')
-                                    @php
-                                        $efExts = \App\Services\FormWorkflowEngine::allowedFileExtensionsForField($ef);
-                                        $efAccept = '.' . implode(',.', $efExts);
-                                    @endphp
-                                    <input type="file" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" accept="{{ $efAccept }}" {{ $efReq ? 'required' : '' }} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700">
-                                    <p class="text-[11px] text-slate-500 mt-1">Accepted: {{ strtoupper(implode(', ', $efExts)) }} (max 10 MB)</p>
-                                @else
-                                    <input type="{{ $efType === 'phone' ? 'tel' : $efType }}" id="cf_{{ $efKey }}" name="custom_fields[{{ $efKey }}]" value="{{ $efVal }}" {{ $efReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
-                                @endif
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
+            @if($mobileFieldKey)
+                <input type="hidden" name="firebase_id_token" id="firebase_id_token" value="{{ old('firebase_id_token') }}">
+                <input type="hidden" name="mobile_number" id="mobile_number" value="{{ old('mobile_number', $prefillMobileRaw) }}">
             @endif
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                @foreach($formFields as $field)
+                    @php
+                        $fKey = (string) ($field['key'] ?? '');
+                        if ($fKey === '') {
+                            continue;
+                        }
+                        $fLabel = (string) ($field['label'] ?? $fKey);
+                        $fType = (string) ($field['type'] ?? 'text');
+                        $fReq = ! empty($field['required']);
+                        $fHidden = ! empty($field['hidden']);
+                        $fVal = old("fields.{$fKey}", $prefill[$fKey] ?? ($field['default_value'] ?? ''));
+                        $fOpts = array_values(array_filter(array_map('trim', explode(',', (string) ($field['options'] ?? '')))));
+                    @endphp
+
+                    @if($fHidden)
+                        @if($fType !== 'file')
+                            <input type="hidden" name="fields[{{ $fKey }}]" value="{{ $fVal }}">
+                        @endif
+                    @elseif($fKey === $mobileFieldKey)
+                        <div class="md:col-span-2 border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
+                            <div class="flex items-center justify-between gap-2">
+                                <label for="local_mobile_number" class="block text-xs font-semibold text-slate-800">
+                                    {{ $fLabel }} @if($fReq || $otpRequired)<span class="text-red-600">*</span>@endif
+                                </label>
+                                <span id="otp-status" class="text-xs font-medium {{ $otpRequired ? 'text-amber-700' : 'text-slate-500' }}">
+                                    {{ $otpRequired ? 'Verification Required' : 'OTP Optional' }}
+                                </span>
+                            </div>
+
+                            <div class="flex flex-col sm:flex-row gap-2">
+                                <select name="country_code" id="country_code" {{ ($fReq || $otpRequired) ? 'required' : '' }} aria-label="Country ISD Code" class="sm:w-44 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono text-slate-800">
+                                    @foreach($countryCodes as $c)
+                                        <option value="{{ $c['code'] }}" @selected($selectedCountryCode === $c['code'] && ($c['iso'] !== 'CA' || old('country_code') === null))>
+                                            {{ $c['iso'] }} ({{ $c['code'] }}) — {{ $c['name'] }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <input type="tel" name="local_mobile_number" id="local_mobile_number" value="{{ $prefillLocalMobile }}" {{ ($fReq || $otpRequired) ? 'required' : '' }} inputmode="numeric" placeholder="9876543210" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono">
+                                @if($otpRequired)
+                                    <button type="button" id="send-otp-btn" class="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">
+                                        Send OTP
+                                    </button>
+                                @endif
+                                <span id="mobile-verified-badge" class="hidden inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-md whitespace-nowrap">
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.25-3.25a1 1 0 011.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.414 0z" clip-rule="evenodd" />
+                                    </svg>
+                                    Verified
+                                </span>
+                            </div>
+                            <div id="recaptcha-container"></div>
+
+                            @if($otpRequired)
+                                <div id="otp-verify-row" class="hidden flex gap-2 pt-1">
+                                    <input type="text" id="otp_code" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit SMS code" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono">
+                                    <button type="button" id="verify-otp-btn" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">
+                                        Verify Code
+                                    </button>
+                                </div>
+                                <p id="otp-feedback" class="text-xs text-slate-600"></p>
+                            @endif
+                        </div>
+                    @else
+                        <div class="{{ $fType === 'textarea' ? 'md:col-span-2' : '' }}">
+                            <label for="fld_{{ $fKey }}" class="block text-xs font-medium text-slate-700 mb-1">
+                                {{ $fLabel }}
+                                @if($fReq)<span class="text-red-600">*</span>@else<span class="text-slate-400 font-normal">(Optional)</span>@endif
+                            </label>
+                            @if($fType === 'textarea')
+                                <textarea id="fld_{{ $fKey }}" name="fields[{{ $fKey }}]" rows="3" {{ $fReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ $fVal }}</textarea>
+                            @elseif($fType === 'select')
+                                <select id="fld_{{ $fKey }}" name="fields[{{ $fKey }}]" {{ $fReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm bg-white">
+                                    <option value="">-- Select --</option>
+                                    @foreach($fOpts as $opt)
+                                        <option value="{{ $opt }}" {{ $fVal === $opt ? 'selected' : '' }}>{{ $opt }}</option>
+                                    @endforeach
+                                </select>
+                            @elseif($fType === 'checkbox')
+                                <label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
+                                    <input type="checkbox" id="fld_{{ $fKey }}" name="fields[{{ $fKey }}]" value="Yes" {{ $fVal === 'Yes' ? 'checked' : '' }} {{ $fReq ? 'required' : '' }} class="rounded border-slate-300">
+                                    <span>Yes / Confirmed</span>
+                                </label>
+                            @elseif($fType === 'file')
+                                @php
+                                    $fExts = \App\Services\FormWorkflowEngine::allowedFileExtensionsForField($field);
+                                    $fAccept = '.' . implode(',.', $fExts);
+                                @endphp
+                                <input type="file" id="fld_{{ $fKey }}" name="fields[{{ $fKey }}]" accept="{{ $fAccept }}" {{ $fReq ? 'required' : '' }} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700">
+                                <p class="text-[11px] text-slate-500 mt-1">Accepted: {{ strtoupper(implode(', ', $fExts)) }} (max 10 MB)</p>
+                            @else
+                                <input type="{{ $fType === 'phone' ? 'tel' : $fType }}" id="fld_{{ $fKey }}" name="fields[{{ $fKey }}]" value="{{ $fVal }}" {{ $fReq ? 'required' : '' }} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                            @endif
+                        </div>
+                    @endif
+                @endforeach
+            </div>
 
             @php
                 $submitBtnLabel = $applicationForm?->submissionSettings()['submit_button_label'] ?? 'Submit Application';
             @endphp
-            <button type="submit" id="submit-application-btn" {{ $firebaseConfig['enabled'] ? 'disabled' : '' }}
+            <button type="submit" id="submit-application-btn" {{ $otpRequired ? 'disabled' : '' }}
                 class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
                 {{ $submitBtnLabel ?: 'Submit Application' }}
             </button>
@@ -232,14 +238,14 @@
     </div>
 </div>
 
-@if($firebaseConfig['enabled'])
+@if($otpRequired)
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 @endif
 
 <script>
 (function () {
-    const otpEnabled = @json((bool) $firebaseConfig['enabled']);
+    const otpEnabled = @json((bool) $otpRequired);
     const config = @json($firebaseConfig);
     const checkMobileUrl = @json(route('careers.check_mobile'));
     const csrfToken = @json(csrf_token());
@@ -331,8 +337,8 @@
                     'X-CSRF-TOKEN': csrfToken
                 },
                 body: JSON.stringify({
-                    country_code: countrySelect.value,
-                    local_mobile_number: localInput.value,
+                    country_code: countrySelect ? countrySelect.value : '',
+                    local_mobile_number: localInput ? localInput.value : '',
                     mobile_number: fullPhone
                 })
             });

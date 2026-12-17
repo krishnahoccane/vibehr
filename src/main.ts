@@ -39,6 +39,7 @@ import {
   createDefaultStep,
   generateWebhookToken,
   getSafeAllowedExtensions,
+  resolveFormQueryPrefill,
   type AutomationStepType,
   type ConditionOperator,
   type FormConfirmationRule,
@@ -131,6 +132,7 @@ interface UiState {
   wfStatusStateFilter: string;
   wfShowSubmitter: boolean;
   wfShowLastUpdated: boolean;
+  previewQueryString: string;
 }
 
 const COUNTRY_ISD_CODES: Array<{ code: string; iso: string; name: string }> = [
@@ -222,6 +224,7 @@ const ui: UiState = {
   wfStatusStateFilter: '',
   wfShowSubmitter: true,
   wfShowLastUpdated: true,
+  previewQueryString: '',
 };
 
 function renderWorkflowPipelineBadges(stages: WorkflowStage[]): string {
@@ -391,7 +394,10 @@ function syncApplyMobileVerificationDom(): void {
 
   if (!countrySelect || !localInput) return;
 
-  const otpRequired = appData.settings.firebase.otpEnabled;
+  const formEl = document.getElementById('candidate-apply-form');
+  const otpRequired = formEl
+    ? formEl.getAttribute('data-otp-required') === '1'
+    : appData.settings.firebase.otpEnabled;
   ui.otpCountryCode = countrySelect.value;
   ui.otpMobile = localInput.value;
   const fullPhone = buildPreviewFullPhone(ui.otpCountryCode, ui.otpMobile);
@@ -2471,22 +2477,52 @@ function renderCareersApplyView(): string {
     ui.view = 'careers';
     return renderCareersView();
   }
-  const otpRequired = appData.settings.firebase.otpEnabled;
-  const fullPhone = buildPreviewFullPhone(ui.otpCountryCode, ui.otpMobile);
-  const isVerified = isPreviewMobileVerified(fullPhone);
   const selectedAppForm = resolveJobApplicationForm(appData, job);
-  const standardApplyKeys = new Set([
-    'full_name',
-    'email',
-    'mobile_number',
-    'phone',
-    'portfolio_url',
-    'cover_letter',
-    'job_title',
-    'department',
-    'tracking_code',
-  ]);
-  const extraFormFields = (selectedAppForm?.fields ?? []).filter((f) => !standardApplyKeys.has(f.key.toLowerCase()));
+  const fields: FormFieldDef[] = selectedAppForm?.fields ?? [];
+  const prefills = selectedAppForm
+    ? resolveFormQueryPrefill(selectedAppForm, ui.previewQueryString, {
+        job_title: job.title,
+        department: job.department,
+      })
+    : {};
+
+  const mobileField =
+    fields.find((f) => !f.hidden && (f.key === 'mobile_number' || f.key === 'phone' || f.type === 'phone')) ?? null;
+  const mobileFieldKey = mobileField?.key ?? null;
+  const otpRequired = Boolean(
+    mobileFieldKey &&
+      appData.settings.firebase.otpEnabled &&
+      (selectedAppForm?.submissionSettings.requireMobileOtp ?? true)
+  );
+
+  // Sync country code + local mobile from query prefill if user has not typed in OTP mobile yet
+  let activeCountryCode = ui.otpCountryCode;
+  let activeLocalMobile = ui.otpMobile;
+  if (mobileFieldKey && !activeLocalMobile && prefills[mobileFieldKey]) {
+    const rawPhone = prefills[mobileFieldKey].trim();
+    if (rawPhone.startsWith('+')) {
+      const sortedIsd = [...COUNTRY_ISD_CODES].sort((a, b) => b.code.length - a.code.length);
+      const matched = sortedIsd.find((c) => rawPhone.startsWith(c.code));
+      if (matched) {
+        activeCountryCode = matched.code;
+        activeLocalMobile = rawPhone.slice(matched.code.length).replace(/\D+/g, '');
+      } else {
+        activeLocalMobile = rawPhone.replace(/\D+/g, '');
+      }
+    } else {
+      activeLocalMobile = rawPhone.replace(/\D+/g, '');
+    }
+  }
+  const fullPhone = buildPreviewFullPhone(activeCountryCode, activeLocalMobile);
+  const isVerified = isPreviewMobileVerified(fullPhone);
+
+  const hiddenFields = fields.filter((f) => f.hidden && f.type !== 'file');
+  const visibleFields = fields.filter((f) => !f.hidden);
+  const sampleQuery = fields
+    .filter((f) => f.allowPrefill !== false && f.type !== 'file')
+    .slice(0, 3)
+    .map((f) => `${(f.paramName || f.key).trim() || f.key}=${encodeURIComponent(f.defaultValue || `sample_${f.key}`)}`)
+    .join('&');
 
   return `
     <div class="space-y-6">
@@ -2515,125 +2551,126 @@ function renderCareersApplyView(): string {
           </div>
         </div>
 
-        <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-7">
-          <h2 class="font-display text-xl font-semibold text-slate-900">${esc(selectedAppForm?.name || 'Candidate Application Form')}</h2>
-          <p class="text-sm text-slate-500 mt-1 mb-6">
-            ${
-              selectedAppForm?.description
-                ? esc(selectedAppForm.description)
-                : otpRequired
-                  ? `All fields marked with <span class="text-red-600">*</span> are required. Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
-                  : 'All fields marked with <span class="text-red-600">*</span> are required. Mobile OTP is currently disabled in System Settings.'
-            }
-          </p>
+        <div class="lg:col-span-3 bg-white border border-slate-200 rounded-lg p-7 space-y-5">
+          <div>
+            <h2 class="font-display text-xl font-semibold text-slate-900">${esc(selectedAppForm?.name || 'Candidate Application Form')}</h2>
+            <p class="text-sm text-slate-500 mt-1">
+              ${
+                selectedAppForm?.description
+                  ? esc(selectedAppForm.description)
+                  : otpRequired
+                    ? `All fields marked with <span class="text-red-600">*</span> are required. Mobile verification via Firebase Phone Auth (${esc(appData.settings.firebase.projectId || 'Configure in Settings')}) is required before submitting.`
+                    : 'Please complete the application fields below. Fields marked with * are required.'
+              }
+            </p>
+          </div>
 
-          <form id="candidate-apply-form" data-job-id="${job.id}" class="space-y-5">
-            <input type="hidden" name="mobileNumber" id="apply-full-mobile" value="${esc(fullPhone)}" />
+          ${
+            selectedAppForm && selectedAppForm.submissionSettings?.allowQueryPrefill !== false
+              ? `<form id="preview-query-prefill-form" class="bg-slate-50 border border-slate-200 rounded-md p-3 flex flex-wrap items-center gap-2">
+                  <span class="text-[11px] font-semibold text-slate-700">URL Query Prefill:</span>
+                  <input type="text" name="queryStr" value="${esc(ui.previewQueryString)}" placeholder="?${esc(sampleQuery || 'name=Jordan&email=jordan@example.com')}" class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded bg-white" />
+                  <button type="submit" class="px-3 py-1.5 rounded bg-slate-900 text-white text-[11px] font-semibold">Apply</button>
+                  ${sampleQuery ? `<button type="button" data-action="apply-sample-query" data-query="?${esc(sampleQuery)}" class="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100">Sample</button>` : ''}
+                </form>`
+              : ''
+          }
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Full Name <span class="text-red-600">*</span></label>
-                <input type="text" name="fullName" required placeholder="Jordan Taylor" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Email Address <span class="text-red-600">*</span></label>
-                <input type="email" name="email" required placeholder="jordan@example.com" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              </div>
-            </div>
-
-            <div class="border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <label class="block text-xs font-semibold text-slate-800">Mobile Number <span class="text-red-600">*</span></label>
-                <span id="preview-otp-status" class="text-xs font-medium ${isVerified ? 'text-emerald-700' : otpRequired ? 'text-amber-700' : 'text-slate-500'}">
-                  ${isVerified ? 'Verified' : otpRequired ? 'Verification Required' : 'OTP Optional'}
-                </span>
-              </div>
-              <div class="flex flex-col sm:flex-row gap-2">
-                <select id="apply-country-code" name="countryCode" required aria-label="Country ISD Code" class="sm:w-44 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono text-slate-800">
-                  ${COUNTRY_ISD_CODES.map(
-                    (c, idx) =>
-                      `<option value="${esc(c.code)}" ${ui.otpCountryCode === c.code && (c.iso !== 'CA' || idx === 0) ? 'selected' : ''}>${esc(c.iso)} (${esc(c.code)}) — ${esc(c.name)}</option>`
-                  ).join('')}
-                </select>
-                <input type="tel" name="localMobileNumber" id="apply-mobile-input" value="${esc(ui.otpMobile)}" required inputmode="numeric" placeholder="9876543210" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
-                ${
-                  otpRequired
-                    ? `<button type="button" id="preview-send-otp-btn" data-action="send-otp" class="${isVerified ? 'hidden ' : ''}px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Send OTP</button>`
-                    : ''
-                }
-                <span id="preview-mobile-verified-badge" class="${isVerified ? '' : 'hidden '}inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-md whitespace-nowrap">
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                    <path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.25-3.25a1 1 0 011.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.414 0z" clip-rule="evenodd" />
-                  </svg>
-                  Verified
-                </span>
-              </div>
-
-              <div id="preview-otp-verify-row" class="${otpRequired && ui.otpSentCode && !isVerified ? '' : 'hidden '}flex gap-2 pt-1">
-                <input type="text" id="apply-otp-code" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit OTP" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
-                <button type="button" data-action="verify-otp" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">Verify OTP</button>
-              </div>
-
-              <p id="preview-otp-message" class="text-xs text-slate-600">${esc(ui.otpMessage)}</p>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Resume / CV (PDF, DOC, DOCX) <span class="text-red-600">*</span></label>
-                <input type="file" name="resume" accept=".pdf,.doc,.docx" required class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700" />
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-slate-700 mb-1">Portfolio / LinkedIn URL <span class="text-red-600">*</span></label>
-                <input type="url" name="portfolioUrl" required placeholder="https://linkedin.com/in/..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-xs font-medium text-slate-700 mb-1">Cover Note <span class="text-slate-400 font-normal">(Optional)</span></label>
-              <textarea name="coverLetter" rows="3" placeholder="Add a short note if you would like to share extra context..." class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"></textarea>
-            </div>
+          <form id="candidate-apply-form" data-job-id="${job.id}" data-otp-required="${otpRequired ? '1' : '0'}" class="space-y-5">
+            ${hiddenFields
+              .map(
+                (hf) =>
+                  `<input type="hidden" name="field__${esc(hf.key)}" value="${esc(prefills[hf.key] ?? '')}" />`
+              )
+              .join('')}
 
             ${
-              extraFormFields.length > 0
-                ? `<div class="pt-4 border-t border-slate-200 space-y-4">
-                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Additional Application Questions</div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      ${extraFormFields
-                        .map((ef) => {
-                          const reqAttr = ef.required ? 'required' : '';
-                          const fieldName = `customField__${ef.key}`;
-                          let inputMarkup = '';
-                          if (ef.type === 'textarea') {
-                            inputMarkup = `<textarea name="${esc(fieldName)}" rows="3" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(ef.defaultValue)}</textarea>`;
-                          } else if (ef.type === 'select') {
-                            const opts = ef.options.split(',').map((o) => o.trim()).filter(Boolean);
-                            inputMarkup = `<select name="${esc(fieldName)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
-                              <option value="">-- Select --</option>
-                              ${opts.map((o) => `<option value="${esc(o)}" ${ef.defaultValue === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
-                            </select>`;
-                          } else if (ef.type === 'checkbox') {
-                            inputMarkup = `<label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
-                              <input type="checkbox" name="${esc(fieldName)}" value="Yes" ${ef.defaultValue === 'Yes' ? 'checked' : ''} ${reqAttr} class="rounded border-slate-300" />
-                              <span>Yes / Confirmed</span>
-                            </label>`;
-                          } else if (ef.type === 'file') {
-                            const allowedExts = getSafeAllowedExtensions(ef.options);
-                            const acceptAttr = allowedExts.map((ext) => `.${ext}`).join(',');
-                            inputMarkup = `<input type="file" name="${esc(fieldName)}" accept="${esc(acceptAttr)}" ${reqAttr} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700" />
-                              <p class="text-[11px] text-slate-500 mt-1">Accepted: ${esc(allowedExts.join(', ').toUpperCase())} (max 10 MB)</p>`;
-                          } else {
-                            const htmlType = ef.type === 'phone' ? 'tel' : ef.type;
-                            inputMarkup = `<input type="${htmlType}" name="${esc(fieldName)}" value="${esc(ef.defaultValue)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />`;
-                          }
-                          return `<div class="${ef.type === 'textarea' ? 'md:col-span-2' : ''}">
-                            <label class="block text-xs font-medium text-slate-700 mb-1">${esc(ef.label)} ${ef.required ? '<span class="text-red-600">*</span>' : ''}</label>
-                            ${inputMarkup}
-                          </div>`;
-                        })
-                        .join('')}
-                    </div>
+              visibleFields.length === 0
+                ? `<div class="rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+                    All fields on this application form are configured as hidden or system-managed. Click submit to send your application.
                   </div>`
-                : ''
+                : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    ${visibleFields
+                      .map((f) => {
+                        const fieldName = `field__${f.key}`;
+                        const reqAttr = f.required ? 'required' : '';
+                        const prefill = prefills[f.key] ?? '';
+
+                        if (mobileFieldKey && f.key === mobileFieldKey) {
+                          return `
+                            <div class="md:col-span-2 border border-slate-200 rounded-md p-4 bg-slate-50/70 space-y-3">
+                              <input type="hidden" name="${esc(fieldName)}" id="apply-full-mobile" value="${esc(fullPhone)}" />
+                              <div class="flex items-center justify-between gap-2">
+                                <label class="block text-xs font-semibold text-slate-800">${esc(f.label)} ${f.required ? '<span class="text-red-600">*</span>' : ''}</label>
+                                <span id="preview-otp-status" class="text-xs font-medium ${isVerified ? 'text-emerald-700' : otpRequired ? 'text-amber-700' : 'text-slate-500'}">
+                                  ${isVerified ? 'Verified' : otpRequired ? 'Verification Required' : 'OTP Optional'}
+                                </span>
+                              </div>
+                              <div class="flex flex-col sm:flex-row gap-2">
+                                <select id="apply-country-code" name="countryCode" ${reqAttr} aria-label="Country ISD Code" class="sm:w-44 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono text-slate-800">
+                                  ${COUNTRY_ISD_CODES.map(
+                                    (c, idx) =>
+                                      `<option value="${esc(c.code)}" ${activeCountryCode === c.code && (c.iso !== 'CA' || idx === 0) ? 'selected' : ''}>${esc(c.iso)} (${esc(c.code)}) — ${esc(c.name)}</option>`
+                                  ).join('')}
+                                </select>
+                                <input type="tel" name="localMobileNumber" id="apply-mobile-input" value="${esc(activeLocalMobile)}" ${reqAttr} inputmode="numeric" placeholder="9876543210" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
+                                ${
+                                  otpRequired
+                                    ? `<button type="button" id="preview-send-otp-btn" data-action="send-otp" class="${isVerified ? 'hidden ' : ''}px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-md hover:bg-slate-800 whitespace-nowrap">Send OTP</button>`
+                                    : ''
+                                }
+                                <span id="preview-mobile-verified-badge" class="${isVerified ? '' : 'hidden '}inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-md whitespace-nowrap">
+                                  <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                    <path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.414l-7.25 7.25a1 1 0 01-1.414 0l-3.25-3.25a1 1 0 011.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.414 0z" clip-rule="evenodd" />
+                                  </svg>
+                                  Verified
+                                </span>
+                              </div>
+
+                              <div id="preview-otp-verify-row" class="${otpRequired && ui.otpSentCode && !isVerified ? '' : 'hidden '}flex gap-2 pt-1">
+                                <input type="text" id="apply-otp-code" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit OTP" class="flex-1 px-3 py-2 border border-slate-300 bg-white rounded-md text-sm font-mono" />
+                                <button type="button" data-action="verify-otp" class="px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 whitespace-nowrap">Verify OTP</button>
+                              </div>
+
+                              <p id="preview-otp-message" class="text-xs text-slate-600">${esc(ui.otpMessage)}</p>
+                            </div>
+                          `;
+                        }
+
+                        const fullWidth = f.type === 'textarea' || f.type === 'file';
+                        let inputMarkup = '';
+                        if (f.type === 'textarea') {
+                          inputMarkup = `<textarea name="${esc(fieldName)}" rows="3" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">${esc(prefill)}</textarea>`;
+                        } else if (f.type === 'select') {
+                          const opts = f.options.split(',').map((o) => o.trim()).filter(Boolean);
+                          inputMarkup = `<select name="${esc(fieldName)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 bg-white rounded-md text-sm">
+                            <option value="">-- Select --</option>
+                            ${opts.map((o) => `<option value="${esc(o)}" ${prefill === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+                          </select>`;
+                        } else if (f.type === 'checkbox') {
+                          inputMarkup = `<label class="inline-flex items-center gap-2 text-sm text-slate-700 pt-1">
+                            <input type="checkbox" name="${esc(fieldName)}" value="Yes" ${prefill === 'Yes' ? 'checked' : ''} ${reqAttr} class="rounded border-slate-300" />
+                            <span>Yes / Confirmed</span>
+                          </label>`;
+                        } else if (f.type === 'file') {
+                          const allowedExts = getSafeAllowedExtensions(f.options);
+                          const acceptAttr = allowedExts.map((ext) => `.${ext}`).join(',');
+                          inputMarkup = `<input type="file" name="${esc(fieldName)}" accept="${esc(acceptAttr)}" ${reqAttr} class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:text-slate-700" />
+                            <p class="text-[11px] text-slate-500 mt-1">Accepted: ${esc(allowedExts.join(', ').toUpperCase())} (max 10 MB)</p>`;
+                        } else {
+                          const htmlType = f.type === 'phone' ? 'tel' : f.type;
+                          inputMarkup = `<input type="${htmlType}" name="${esc(fieldName)}" value="${esc(prefill)}" ${reqAttr} class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm" />`;
+                        }
+
+                        return `<div class="${fullWidth ? 'md:col-span-2' : ''}">
+                          <label class="block text-xs font-medium text-slate-700 mb-1">
+                            ${esc(f.label)} ${f.required ? '<span class="text-red-600">*</span>' : '<span class="text-slate-400 font-normal">(Optional)</span>'}
+                          </label>
+                          ${inputMarkup}
+                        </div>`;
+                      })
+                      .join('')}
+                  </div>`
             }
 
             <button type="submit" id="preview-apply-submit-btn" ${otpRequired && !isVerified ? 'disabled' : ''} class="w-full py-2.5 px-5 bg-blue-700 text-white text-sm font-medium rounded-md hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed">
@@ -2898,7 +2935,8 @@ function renderMainContent(): string {
         appData,
         ui.selectedFormId ?? appData.forms[0]?.id ?? 1,
         ui.parentEntryIdForForm,
-        ui.lastFormConfirmation
+        ui.lastFormConfirmation,
+        ui.previewQueryString
       );
     case 'workflows_dashboard':
       return renderWorkflowDashboardView(appData, ui.workflowDashTab, {
@@ -3382,11 +3420,24 @@ document.addEventListener('click', (event) => {
         saveAppData(appData);
         showToast(`Workflow restarted from Step 1 for ${entry.entryCode}.`, 'info');
       }
+    } else if (action === 'apply-sample-query') {
+      ui.previewQueryString = actionEl.dataset.query ?? '';
+      render();
     } else if (action === 'add-form-field') {
       const f = appData.forms.find((x) => x.id === Number(actionEl.dataset.formId));
       if (f) {
         const n = f.fields.length + 1;
-        f.fields.push({ key: `custom_field_${n}`, label: `Custom Field ${n}`, type: 'text', required: false, options: '', defaultValue: '' });
+        f.fields.push({
+          key: `custom_field_${n}`,
+          label: `Custom Field ${n}`,
+          type: 'text',
+          required: false,
+          options: '',
+          defaultValue: '',
+          hidden: false,
+          allowPrefill: true,
+          paramName: '',
+        });
         saveAppData(appData);
         render();
       }
@@ -3740,9 +3791,11 @@ document.addEventListener('change', (event) => {
   } else if (target.hasAttribute('data-field-bool')) {
     const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
     const idx = Number(target.getAttribute('data-idx') ?? -1);
+    const key = (target.getAttribute('data-field-bool') || 'required') as 'required' | 'hidden' | 'allowPrefill';
     if (f && f.fields[idx]) {
-      f.fields[idx].required = (target as HTMLInputElement).checked;
+      f.fields[idx][key] = (target as HTMLInputElement).checked;
       saveAppData(appData);
+      if (key === 'hidden' || key === 'allowPrefill') render();
     }
   } else if (target.hasAttribute('data-conf-edit')) {
     const f = appData.forms.find((x) => x.id === Number(target.getAttribute('data-form-id')));
@@ -4171,30 +4224,81 @@ document.addEventListener('submit', (event) => {
     return;
   }
 
+  if (form.id === 'preview-query-prefill-form') {
+    ui.previewQueryString = String(fd.get('queryStr') ?? '').trim();
+    render();
+    return;
+  }
+
   if (form.id === 'candidate-apply-form') {
     const jobId = Number(form.dataset.jobId);
     const job = getJobById(jobId);
     const initialStage = getInitialStage(resolveJobWorkflow(appData, job));
-    const otpRequired = appData.settings.firebase.otpEnabled;
-    const countryCode = String(fd.get('countryCode') ?? '+91').trim();
-    const localMobile = String(fd.get('localMobileNumber') ?? '').trim();
-    const mobileNumber = buildPreviewFullPhone(countryCode, localMobile);
+    const jobAppForm = resolveJobApplicationForm(appData, job);
+    const fields = jobAppForm?.fields ?? [];
+    const mobileField =
+      fields.find((f) => !f.hidden && (f.key === 'mobile_number' || f.key === 'phone' || f.type === 'phone')) ?? null;
+    const mobileFieldKey = mobileField?.key ?? null;
+    const otpRequired = Boolean(
+      mobileFieldKey &&
+        appData.settings.firebase.otpEnabled &&
+        (jobAppForm?.submissionSettings.requireMobileOtp ?? true)
+    );
 
-    if (!/^\+\d{7,16}$/.test(mobileNumber)) {
-      showToast('Please select a country ISD code and enter a valid mobile number.', 'error');
-      return;
+    const submittedData: Record<string, string> = {};
+    let mobileNumber = '';
+
+    if (mobileFieldKey) {
+      const countryCode = String(fd.get('countryCode') ?? '+91').trim();
+      const localMobile = String(fd.get('localMobileNumber') ?? '').trim();
+      mobileNumber = buildPreviewFullPhone(countryCode, localMobile);
+
+      if (mobileField?.required && !/^\+\d{7,16}$/.test(mobileNumber)) {
+        showToast('Please select a country ISD code and enter a valid mobile number.', 'error');
+        return;
+      }
+      if (mobileNumber && !/^\+\d{7,16}$/.test(mobileNumber)) {
+        showToast('Please enter a valid mobile number or leave it blank.', 'error');
+        return;
+      }
+      const mobileIsVerified = isPreviewMobileVerified(mobileNumber);
+      if (otpRequired && !mobileIsVerified) {
+        showToast('Please verify your mobile number with OTP first.', 'error');
+        return;
+      }
+      if (mobileNumber && appData.applications.some((a) => a.jobId === jobId && a.mobileNumber === mobileNumber)) {
+        showToast('This mobile number has already applied for this position.', 'error');
+        return;
+      }
+      submittedData[mobileFieldKey] = mobileNumber;
     }
 
-    const mobileIsVerified = isPreviewMobileVerified(mobileNumber);
-    if (otpRequired && !mobileIsVerified) {
-      showToast('Please verify your mobile number with OTP first.', 'error');
-      return;
-    }
+    fields.forEach((f) => {
+      if (mobileFieldKey && f.key === mobileFieldKey) return;
+      const raw = fd.get(`field__${f.key}`);
+      if (raw instanceof File) {
+        submittedData[f.key] =
+          raw.size > 0 && raw.name ? `${raw.name} (${Math.max(1, Math.round(raw.size / 1024))} KB)` : '';
+      } else {
+        submittedData[f.key] = String(raw ?? '').trim();
+      }
+    });
 
-    if (appData.applications.some((a) => a.jobId === jobId && a.mobileNumber === mobileNumber)) {
-      showToast('This mobile number has already applied for this position.', 'error');
-      return;
-    }
+    const fullName =
+      submittedData.full_name ||
+      submittedData.name ||
+      submittedData.candidate_name ||
+      submittedData.applicant_name ||
+      Object.values(submittedData).find((v) => v.length > 0 && !v.includes('@')) ||
+      'Candidate';
+    const email =
+      submittedData.email ||
+      submittedData.email_address ||
+      submittedData.work_email ||
+      Object.values(submittedData).find((v) => v.includes('@')) ||
+      '';
+    const finalMobile = mobileNumber || submittedData.mobile_number || submittedData.phone || `N/A-${Math.floor(1000 + Math.random() * 8999)}`;
+    const mobileIsVerified = Boolean(mobileFieldKey && isPreviewMobileVerified(mobileNumber));
 
     const nextId = Math.max(0, ...appData.applications.map((a) => a.id)) + 1;
     const trackingCode = `APP-2026-${Math.floor(10000 + Math.random() * 89999)}`;
@@ -4203,24 +4307,25 @@ document.addEventListener('submit', (event) => {
       id: nextId,
       trackingCode,
       jobId,
-      fullName: String(fd.get('fullName') ?? '').trim(),
-      email: String(fd.get('email') ?? '').trim(),
-      mobileNumber,
-      mobileVerified: otpRequired || mobileIsVerified,
+      fullName,
+      email,
+      mobileNumber: finalMobile,
+      mobileVerified: Boolean(mobileFieldKey && (otpRequired || mobileIsVerified)),
       experienceYears: 0,
       currentCompany: '',
       expectedSalary: '',
-      portfolioUrl: String(fd.get('portfolioUrl') ?? '').trim(),
-      coverLetter: String(fd.get('coverLetter') ?? '').trim(),
+      portfolioUrl: submittedData.portfolio_url || submittedData.portfolio || submittedData.linkedin || '',
+      coverLetter: submittedData.cover_letter || submittedData.cover_note || '',
       status: initialStage.key,
       createdAt: new Date().toISOString().slice(0, 10),
       history: [
         {
           fromStatus: null,
           toStatus: initialStage.key,
-          notes: otpRequired || mobileIsVerified
-            ? 'Application submitted with verified mobile number.'
-            : 'Application submitted via public careers portal.',
+          notes:
+            mobileFieldKey && (otpRequired || mobileIsVerified)
+              ? 'Application submitted with verified mobile number.'
+              : 'Application submitted via public careers portal.',
           visibleToCandidate: true,
           actor: 'Candidate Portal',
           timestamp: formatNow(),
@@ -4228,39 +4333,22 @@ document.addEventListener('submit', (event) => {
       ],
     };
 
-    if ((otpRequired || mobileIsVerified) && !ui.verifiedMobiles.includes(mobileNumber)) {
+    if (mobileFieldKey && (otpRequired || mobileIsVerified) && mobileNumber && !ui.verifiedMobiles.includes(mobileNumber)) {
       ui.verifiedMobiles.push(mobileNumber);
     }
 
     appData.applications.unshift(newApp);
 
     // Also route through the Job's selected Application Form Workflow Automation Engine
-    const jobAppForm = resolveJobApplicationForm(appData, job);
     let confirmationNote = `Application submitted! Tracking ID: ${trackingCode} — Post-submission workflow started.`;
     if (jobAppForm) {
-      const customFieldData: Record<string, string> = {};
-      fd.forEach((v, k) => {
-        if (k.startsWith('customField__')) {
-          if (v instanceof File) {
-            customFieldData[k.slice(13)] =
-              v.size > 0 && v.name ? `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)` : '';
-          } else {
-            customFieldData[k.slice(13)] = String(v).trim();
-          }
-        }
-      });
       const { confirmation } = executePreviewFormSubmission(
         appData,
         jobAppForm,
         {
-          ...customFieldData,
-          full_name: newApp.fullName,
-          email: newApp.email,
-          mobile_number: newApp.mobileNumber,
-          job_title: job?.title ?? 'Open Role',
-          department: job?.department ?? '',
-          portfolio_url: newApp.portfolioUrl,
-          cover_letter: newApp.coverLetter,
+          ...submittedData,
+          job_title: submittedData.job_title || job?.title || 'Open Role',
+          department: submittedData.department || job?.department || '',
           tracking_code: newApp.trackingCode,
         },
         newApp.fullName || 'Candidate'
@@ -4452,15 +4540,16 @@ document.addEventListener('submit', (event) => {
       status: 'active',
       isSystem: false,
       fields: [
-        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '' },
-        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '' },
-        { key: 'details', label: 'Request Details', type: 'textarea', required: true, options: '', defaultValue: '' },
+        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
+        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
+        { key: 'details', label: 'Request Details', type: 'textarea', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: '' },
       ],
       submissionSettings: {
         requireAuth: false,
         requireMobileOtp: false,
         allowResubmission: true,
         savePartialEnabled: false,
+        allowQueryPrefill: true,
         maxEntries: null,
         submitButtonLabel: String(fd.get('submitButtonLabel') ?? 'Submit Form').trim() || 'Submit Form',
       },

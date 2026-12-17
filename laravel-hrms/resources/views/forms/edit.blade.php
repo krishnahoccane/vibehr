@@ -110,7 +110,7 @@
                 <textarea name="description" rows="2" class="w-full px-3 py-2 border border-slate-300 rounded-md text-sm">{{ old('description', $form->description) }}</textarea>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-2 border-t border-slate-200">
                 <label class="flex items-center gap-2 text-xs text-slate-700">
                     <input type="checkbox" name="require_auth" value="1" {{ !empty($sub['require_auth']) ? 'checked' : '' }} class="rounded border-slate-300">
                     Require Login to Submit
@@ -127,6 +127,29 @@
                     <input type="checkbox" name="save_partial_enabled" value="1" {{ !empty($sub['save_partial_enabled']) ? 'checked' : '' }} class="rounded border-slate-300">
                     Save &amp; Continue Drafts
                 </label>
+                <label class="flex items-center gap-2 text-xs font-medium text-blue-800 bg-blue-50/70 border border-blue-200 rounded px-2.5 py-1.5">
+                    <input type="hidden" name="allow_query_prefill" value="0">
+                    <input type="checkbox" name="allow_query_prefill" value="1" {{ (!array_key_exists('allow_query_prefill', $sub) || !empty($sub['allow_query_prefill'])) ? 'checked' : '' }} class="rounded border-slate-300">
+                    URL Query Prefill
+                </label>
+            </div>
+
+            @php
+                $sampleQueryPairs = collect($form->fields())
+                    ->filter(fn ($fld) => ($fld['type'] ?? 'text') !== 'file')
+                    ->take(3)
+                    ->map(function ($fld) {
+                        $p = trim((string) ($fld['param_name'] ?? '')) ?: (string) ($fld['key'] ?? '');
+                        return $p !== '' ? ($p . '=value') : '';
+                    })
+                    ->filter()
+                    ->implode('&');
+                $samplePrefillUrl = route('forms.public.show', $form) . ($sampleQueryPairs !== '' ? ('?' . $sampleQueryPairs) : '');
+            @endphp
+            <div class="rounded-md border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-900 space-y-1">
+                <div class="font-semibold">URL Query Parameter Prefill &amp; Hidden Frontend Fields</div>
+                <p>Any form field (visible or hidden on frontend) can be prefilled automatically from URL query parameters using its Field Key or custom Query Param name:</p>
+                <div class="font-mono text-[11px] bg-white border border-blue-200 rounded px-2.5 py-1.5 text-slate-800 break-all select-all">{{ $samplePrefillUrl }}</div>
             </div>
 
             {{-- Form Fields Builder --}}
@@ -184,31 +207,53 @@
             function render(){
                 list.innerHTML = fields.map((f, i) => {
                     const isFile = f.type === 'file';
-                    const optLabel = isFile ? 'Allowed File Types (comma-sep, optional)' : 'Options (comma-sep for select) / Default';
+                    const isHidden = Boolean(f.hidden);
+                    const allowPrefill = f.allow_prefill === undefined ? true : Boolean(f.allow_prefill);
+                    const optLabel = isFile ? 'Allowed File Types (comma-sep, optional)' : 'Options (comma-sep for select)';
                     const optPlaceholder = isFile ? 'pdf, doc, docx, png, jpg' : 'Opt 1, Opt 2';
                     return `
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center border border-slate-200 rounded-md p-3 bg-slate-50/50" data-idx="${i}">
-                        <div class="md:col-span-3">
-                            <label class="block text-[10px] text-slate-500">Field Label</label>
-                            <input type="text" data-k="label" value="${esc(f.label)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                    <div class="border ${isHidden ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50/50'} rounded-md p-3 space-y-2.5" data-idx="${i}">
+                        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                            <div class="md:col-span-3">
+                                <label class="block text-[10px] text-slate-500">Field Label ${isHidden ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">Hidden on Frontend</span>' : ''}</label>
+                                <input type="text" data-k="label" value="${esc(f.label)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                            </div>
+                            <div class="md:col-span-2">
+                                <label class="block text-[10px] text-slate-500">Field Key</label>
+                                <input type="text" data-k="key" value="${esc(f.key)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs font-mono">
+                            </div>
+                            <div class="md:col-span-2">
+                                <label class="block text-[10px] text-slate-500">Type</label>
+                                <select data-k="type" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                                    ${['text','email','phone','textarea','select','number','date','url','checkbox','file'].map(t => `<option value="${t}" ${f.type===t?'selected':''}>${typeLabels[t] || t}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="md:col-span-3">
+                                <label class="block text-[10px] text-slate-500">${optLabel}</label>
+                                <input type="text" data-k="options" value="${esc(f.options || '')}" placeholder="${optPlaceholder}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                            </div>
+                            <div class="md:col-span-2 flex items-center justify-end gap-2 pt-3">
+                                <label class="inline-flex items-center gap-1 text-[11px]" title="Required on submission"><input type="checkbox" data-k="required" ${f.required?'checked':''}> Req</label>
+                                <button type="button" data-act="rm" class="px-2 py-1 text-[11px] border border-red-200 text-red-700 rounded hover:bg-red-50">Del</button>
+                            </div>
                         </div>
-                        <div class="md:col-span-2">
-                            <label class="block text-[10px] text-slate-500">Field Key</label>
-                            <input type="text" data-k="key" value="${esc(f.key)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs font-mono">
-                        </div>
-                        <div class="md:col-span-2">
-                            <label class="block text-[10px] text-slate-500">Type</label>
-                            <select data-k="type" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
-                                ${['text','email','phone','textarea','select','number','date','url','checkbox','file'].map(t => `<option value="${t}" ${f.type===t?'selected':''}>${typeLabels[t] || t}</option>`).join('')}
-                            </select>
-                        </div>
-                        <div class="md:col-span-3">
-                            <label class="block text-[10px] text-slate-500">${optLabel}</label>
-                            <input type="text" data-k="options" value="${esc(f.options || '')}" placeholder="${optPlaceholder}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
-                        </div>
-                        <div class="md:col-span-2 flex items-center justify-end gap-2 pt-3">
-                            <label class="inline-flex items-center gap-1 text-[11px]"><input type="checkbox" data-k="required" ${f.required?'checked':''}> Req</label>
-                            <button type="button" data-act="rm" class="px-2 py-1 text-[11px] border border-red-200 text-red-700 rounded hover:bg-red-50">Del</button>
+                        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center pt-2 border-t border-slate-200/70">
+                            <div class="md:col-span-4">
+                                <label class="block text-[10px] text-slate-500">Default Value (static or fallback)</label>
+                                <input type="text" data-k="default_value" value="${esc(f.default_value || '')}" placeholder="Optional default value" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs">
+                            </div>
+                            <div class="md:col-span-4">
+                                <label class="block text-[10px] text-slate-500">URL Query Param (optional, defaults to ?${esc(f.key)})</label>
+                                <input type="text" data-k="param_name" value="${esc(f.param_name || '')}" placeholder="${esc(f.key)}" class="w-full px-2 py-1 border border-slate-300 bg-white rounded text-xs font-mono">
+                            </div>
+                            <div class="md:col-span-4 flex flex-wrap items-center justify-end gap-3 pt-3">
+                                <label class="inline-flex items-center gap-1.5 text-[11px] font-medium ${isHidden ? 'text-amber-800' : 'text-slate-700'} cursor-pointer">
+                                    <input type="checkbox" data-k="hidden" ${isHidden?'checked':''}> Hide on Frontend
+                                </label>
+                                <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                                    <input type="checkbox" data-k="allow_prefill" ${allowPrefill?'checked':''}> Query Prefill
+                                </label>
+                            </div>
                         </div>
                     </div>
                 `;
@@ -229,7 +274,7 @@
                 const row = e.target.closest('[data-idx]'); if(!row) return;
                 const i = +row.dataset.idx, k = e.target.dataset.k;
                 fields[i][k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-                if(k === 'type'){ render(); } else { sync(); }
+                if(k === 'type' || k === 'hidden'){ render(); } else { sync(); }
             });
             list.addEventListener('click', e => {
                 if(e.target.dataset.act === 'rm' && fields.length > 1){
@@ -237,7 +282,7 @@
                 }
             });
             if(addBtn) addBtn.addEventListener('click', () => {
-                fields.push({key:'field_'+(fields.length+1), label:'New Field', type:'text', required:false, options:'', default_value:''});
+                fields.push({key:'field_'+(fields.length+1), label:'New Field', type:'text', required:false, hidden:false, allow_prefill:true, param_name:'', options:'', default_value:''});
                 render();
             });
             render();

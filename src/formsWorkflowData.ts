@@ -22,6 +22,9 @@ export interface FormFieldDef {
   required: boolean;
   options: string;
   defaultValue: string;
+  hidden?: boolean;
+  allowPrefill?: boolean;
+  paramName?: string;
 }
 
 export const SAFE_UPLOAD_EXTENSIONS = [
@@ -188,6 +191,7 @@ export interface HrmsFormRecord {
     requireMobileOtp: boolean;
     allowResubmission: boolean;
     savePartialEnabled: boolean;
+    allowQueryPrefill?: boolean;
     maxEntries: number | null;
     submitButtonLabel: string;
   };
@@ -355,19 +359,23 @@ export function createSeedForms(companyName: string): HrmsFormRecord[] {
       status: 'active',
       isSystem: true,
       fields: [
-        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '' },
-        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '' },
-        { key: 'mobile_number', label: 'Mobile Number', type: 'phone', required: true, options: '', defaultValue: '' },
-        { key: 'job_title', label: 'Applied Position', type: 'text', required: true, options: '', defaultValue: '' },
-        { key: 'department', label: 'Department', type: 'select', required: false, options: 'Engineering,People & HR,Operations,Sales', defaultValue: 'Engineering' },
-        { key: 'recruiter_notes', label: 'Recruiter Screening Notes', type: 'textarea', required: false, options: '', defaultValue: '' },
-        { key: 'proposed_salary', label: 'Proposed Compensation', type: 'text', required: false, options: '', defaultValue: '' },
+        { key: 'full_name', label: 'Full Name', type: 'text', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'name' },
+        { key: 'email', label: 'Email Address', type: 'email', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'email' },
+        { key: 'mobile_number', label: 'Mobile Number', type: 'phone', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'phone' },
+        { key: 'resume', label: 'Resume / CV', type: 'file', required: true, options: 'pdf,doc,docx', defaultValue: '', hidden: false, allowPrefill: false, paramName: '' },
+        { key: 'portfolio_url', label: 'Portfolio / LinkedIn URL', type: 'url', required: true, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'portfolio' },
+        { key: 'cover_letter', label: 'Cover Note', type: 'textarea', required: false, options: '', defaultValue: '', hidden: false, allowPrefill: true, paramName: 'note' },
+        { key: 'job_title', label: 'Applied Position', type: 'text', required: false, options: '', defaultValue: '', hidden: true, allowPrefill: true, paramName: 'role' },
+        { key: 'department', label: 'Department', type: 'select', required: false, options: 'Engineering,People & HR,Operations,Sales', defaultValue: 'Engineering', hidden: true, allowPrefill: true, paramName: 'dept' },
+        { key: 'recruiter_notes', label: 'Recruiter Screening Notes', type: 'textarea', required: false, options: '', defaultValue: '', hidden: true, allowPrefill: false, paramName: '' },
+        { key: 'proposed_salary', label: 'Proposed Compensation', type: 'text', required: false, options: '', defaultValue: '', hidden: true, allowPrefill: false, paramName: '' },
       ],
       submissionSettings: {
         requireAuth: false,
         requireMobileOtp: true,
         allowResubmission: false,
         savePartialEnabled: false,
+        allowQueryPrefill: true,
         maxEntries: null,
         submitButtonLabel: 'Submit Application',
       },
@@ -541,6 +549,7 @@ export function createSeedForms(companyName: string): HrmsFormRecord[] {
         requireMobileOtp: false,
         allowResubmission: true,
         savePartialEnabled: false,
+        allowQueryPrefill: true,
         maxEntries: null,
         submitButtonLabel: 'Submit Onboarding Package',
       },
@@ -641,6 +650,7 @@ export function createSeedForms(companyName: string): HrmsFormRecord[] {
         requireMobileOtp: false,
         allowResubmission: true,
         savePartialEnabled: false,
+        allowQueryPrefill: true,
         maxEntries: null,
         submitButtonLabel: 'Submit HR Request',
       },
@@ -1046,3 +1056,35 @@ export function mapIncomingWebhookPayload(
 
   return { ok: errors.length === 0, data: mapped, errors };
 }
+
+export function resolveFormQueryPrefill(
+  form: HrmsFormRecord,
+  previewQueryStr = '',
+  baseDefaults: Record<string, string> = {}
+): Record<string, string> {
+  const allowGlobal = form.submissionSettings?.allowQueryPrefill !== false;
+  const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+  const cleanPreview = previewQueryStr.trim().replace(/^\?+/, '');
+  if (cleanPreview) {
+    const previewParams = new URLSearchParams(cleanPreview);
+    previewParams.forEach((v, k) => searchParams.set(k, v));
+  }
+
+  const out: Record<string, string> = {};
+  form.fields.forEach((field) => {
+    let val = baseDefaults[field.key] ?? field.defaultValue ?? '';
+    if (allowGlobal && field.allowPrefill !== false && field.type !== 'file') {
+      const customParam = (field.paramName ?? '').trim();
+      const candidateParams = customParam && customParam !== field.key ? [customParam, field.key] : [field.key];
+      for (const paramKey of candidateParams) {
+        if (searchParams.has(paramKey)) {
+          val = sanitizeWebhookField(searchParams.get(paramKey) ?? '', field.type);
+          break;
+        }
+      }
+    }
+    out[field.key] = val;
+  });
+  return out;
+}
+
