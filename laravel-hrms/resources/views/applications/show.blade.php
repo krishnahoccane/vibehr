@@ -68,11 +68,31 @@
                         @endif
                     </dd>
                 </div>
+                @php
+                    $attachments = $attachments ?? [];
+                    $attachmentsByKey = collect($attachments)->keyBy('key');
+                    $resumeAtt = $attachmentsByKey->get('resume');
+                @endphp
                 <div>
                     <dt class="text-xs text-slate-500">Resume / CV</dt>
                     <dd class="text-slate-900 mt-0.5">
                         @if($application->resume_path)
-                            <span class="font-mono text-xs text-slate-700">{{ basename($application->resume_path) }}</span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-mono text-xs text-slate-700">{{ basename($application->resume_path) }}</span>
+                                @if(!$resumeAtt || $resumeAtt['exists'])
+                                    <a href="{{ route('admin.applications.attachment', ['application' => $application, 'field' => 'resume', 'inline' => 1]) }}"
+                                       target="_blank" rel="noopener noreferrer"
+                                       class="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[11px] font-medium text-blue-700 hover:bg-blue-100">
+                                        View
+                                    </a>
+                                    <a href="{{ route('admin.applications.attachment', ['application' => $application, 'field' => 'resume']) }}"
+                                       class="px-2 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100">
+                                        Download
+                                    </a>
+                                @else
+                                    <span class="text-[11px] text-amber-700">(Missing on disk)</span>
+                                @endif
+                            </div>
                         @else
                             <span class="text-slate-400">Not uploaded</span>
                         @endif
@@ -85,6 +105,81 @@
                     <div class="text-xs font-medium text-slate-500 mb-1.5">Candidate Statement</div>
                     <p class="text-sm text-slate-700 whitespace-pre-line">{{ $application->cover_letter }}</p>
                 </div>
+            @endif
+
+            @if(count($attachments) > 0)
+                <div class="mt-5 pt-5 border-t border-slate-200">
+                    <div class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">Application Attachments &amp; Form Files</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        @foreach($attachments as $att)
+                            <div class="border border-slate-200 rounded-md p-3 bg-slate-50/60 space-y-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-xs font-semibold text-slate-800">{{ $att['label'] }}</span>
+                                    @if($att['exists'] && !empty($att['size_label']))
+                                        <span class="text-[11px] font-mono text-slate-500">{{ $att['size_label'] }}</span>
+                                    @elseif(empty($att['path']))
+                                        <span class="text-[11px] text-slate-400">Not uploaded</span>
+                                    @elseif(!$att['exists'])
+                                        <span class="text-[11px] text-amber-700">Missing</span>
+                                    @endif
+                                </div>
+                                @if(!empty($att['path']))
+                                    <div class="font-mono text-xs text-slate-600 truncate" title="{{ $att['filename'] }}">{{ $att['filename'] }}</div>
+                                @endif
+                                @if($att['exists'] && $att['is_image'])
+                                    <a href="{{ route('admin.applications.attachment', ['application' => $application, 'field' => $att['key'], 'inline' => 1]) }}"
+                                       target="_blank" rel="noopener noreferrer" class="block">
+                                        <img src="{{ route('admin.applications.attachment', ['application' => $application, 'field' => $att['key'], 'inline' => 1]) }}"
+                                             alt="{{ $att['filename'] }}" loading="lazy"
+                                             class="max-h-32 w-full object-contain rounded border border-slate-200 bg-white p-1">
+                                    </a>
+                                @endif
+                                @if($att['exists'])
+                                    <div class="flex items-center gap-2">
+                                        @if($att['is_inline'])
+                                            <a href="{{ route('admin.applications.attachment', ['application' => $application, 'field' => $att['key'], 'inline' => 1]) }}"
+                                               target="_blank" rel="noopener noreferrer"
+                                               class="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-xs font-medium text-blue-700 hover:bg-blue-100">
+                                                View File
+                                            </a>
+                                        @endif
+                                        <a href="{{ route('admin.applications.attachment', ['application' => $application, 'field' => $att['key']]) }}"
+                                           class="px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100">
+                                            Download
+                                        </a>
+                                    </div>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
+
+            @if(!empty($workflowEntry) && is_array($workflowEntry->data_json))
+                @php
+                    $skipKeys = ['full_name', 'email', 'mobile_number', 'portfolio_url', 'cover_letter', 'job_title', 'department', 'job_code', 'resume'];
+                    $extraCustomData = collect($workflowEntry->data_json)->filter(function ($val, $key) use ($skipKeys, $attachmentsByKey) {
+                        return !in_array((string) $key, $skipKeys, true)
+                            && !$attachmentsByKey->has((string) $key)
+                            && !\App\Services\FormWorkflowEngine::isSafeAttachmentPath($val)
+                            && $val !== null && $val !== '';
+                    });
+                    $wfFieldsByKey = collect($workflowEntry->form ? $workflowEntry->form->fields() : [])->keyBy('key');
+                @endphp
+                @if($extraCustomData->isNotEmpty())
+                    <div class="mt-5 pt-5 border-t border-slate-200">
+                        <div class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">Additional Submitted Form Fields</div>
+                        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                            @foreach($extraCustomData as $ck => $cv)
+                                @php $cfMeta = $wfFieldsByKey->get($ck); @endphp
+                                <div class="border border-slate-100 rounded p-2.5 bg-slate-50/50">
+                                    <dt class="text-[11px] font-medium text-slate-500">{{ $cfMeta['label'] ?? ucwords(str_replace('_', ' ', (string) $ck)) }}</dt>
+                                    <dd class="text-slate-900 mt-0.5 text-xs whitespace-pre-line break-words">{{ is_scalar($cv) ? $cv : json_encode($cv) }}</dd>
+                                </div>
+                            @endforeach
+                        </dl>
+                    </div>
+                @endif
             @endif
         </div>
 

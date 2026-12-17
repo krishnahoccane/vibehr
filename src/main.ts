@@ -37,11 +37,13 @@ import {
 } from './state.ts';
 import {
   createDefaultStep,
+  createSampleAttachmentDataUrl,
   generateWebhookToken,
   getSafeAllowedExtensions,
   resolveFormQueryPrefill,
   type AutomationStepType,
   type ConditionOperator,
+  type FormAttachmentMeta,
   type FormConfirmationRule,
   type FormFieldDef,
   type FormNotificationRule,
@@ -59,11 +61,13 @@ import {
   renderFormsIndexView,
   renderWorkflowDashboardView,
   renderWorkflowDetailView,
+  resolvePreviewEntryAttachments,
   restartPreviewWorkflow,
   resumePreviewIncomingWebhookStep,
   triggerPreviewIncomingWebhookCreate,
   type FormConfirmationResult,
   type FormSettingsTab,
+  type PreviewAttachmentItem,
   type WorkflowDashTab,
 } from './formsWorkflowUi.ts';
 
@@ -133,6 +137,13 @@ interface UiState {
   wfShowSubmitter: boolean;
   wfShowLastUpdated: boolean;
   previewQueryString: string;
+  previewAttachmentModal: {
+    title: string;
+    name: string;
+    sizeLabel: string;
+    mimeType: string;
+    dataUrl: string;
+  } | null;
 }
 
 const COUNTRY_ISD_CODES: Array<{ code: string; iso: string; name: string }> = [
@@ -225,7 +236,123 @@ const ui: UiState = {
   wfShowSubmitter: true,
   wfShowLastUpdated: true,
   previewQueryString: '',
+  previewAttachmentModal: null,
 };
+
+const SAFE_PREVIEW_DATA_URL_PREFIXES = [
+  'data:image/png;',
+  'data:image/jpeg;',
+  'data:image/jpg;',
+  'data:image/webp;',
+  'data:image/gif;',
+  'data:image/svg+xml;',
+  'data:application/pdf;',
+  'data:text/plain;',
+];
+
+function isSafePreviewDataUrl(url: string): boolean {
+  const lower = String(url ?? '').toLowerCase();
+  return SAFE_PREVIEW_DATA_URL_PREFIXES.some((p) => lower.startsWith(p));
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readUploadedFileMeta(file: File, fieldLabel: string): Promise<FormAttachmentMeta> {
+  const bytes = file.size || 0;
+  const sizeLabel =
+    bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  const lowerName = (file.name || '').toLowerCase();
+  let mimeType = file.type || '';
+  if (!mimeType) {
+    if (lowerName.endsWith('.pdf')) mimeType = 'application/pdf';
+    else if (lowerName.endsWith('.png')) mimeType = 'image/png';
+    else if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) mimeType = 'image/jpeg';
+    else if (lowerName.endsWith('.webp')) mimeType = 'image/webp';
+    else if (lowerName.endsWith('.txt')) mimeType = 'text/plain';
+  }
+
+  let dataUrl = '';
+  if (bytes > 0 && bytes <= 1.5 * 1024 * 1024) {
+    const rawUrl = await readFileAsDataUrl(file);
+    if (isSafePreviewDataUrl(rawUrl)) {
+      dataUrl = rawUrl;
+    }
+  }
+  if (!dataUrl) {
+    dataUrl = createSampleAttachmentDataUrl(fieldLabel || 'Uploaded Document', `${file.name} (${sizeLabel})`);
+  }
+
+  return {
+    name: file.name,
+    sizeLabel,
+    mimeType: dataUrl.startsWith('data:image/svg+xml') ? 'image/svg+xml' : mimeType || 'image/svg+xml',
+    dataUrl,
+  };
+}
+
+function triggerAttachmentDownload(meta: FormAttachmentMeta): void {
+  if (!isSafePreviewDataUrl(meta.dataUrl)) {
+    showToast('Unable to download unsupported attachment format.', 'error');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = meta.dataUrl;
+  a.download = meta.name || 'attachment';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function resolveApplicationAttachmentItems(app: ApplicationRecord): PreviewAttachmentItem[] {
+  const linkedEntry =
+    appData.formEntries.find((e) => e.data?.tracking_code === app.trackingCode) ??
+    appData.formEntries.find(
+      (e) =>
+        e.submitterEmail.toLowerCase() === app.email.toLowerCase() &&
+        appData.forms.find((f) => f.id === e.formId)?.slug === 'job-application'
+    );
+  const linkedForm = linkedEntry ? appData.forms.find((f) => f.id === linkedEntry.formId) : undefined;
+  const items = linkedEntry ? resolvePreviewEntryAttachments(linkedForm, linkedEntry) : [];
+  const byKey = new Map<string, PreviewAttachmentItem>(items.map((it) => [it.key, it]));
+
+  Object.entries(app.attachments ?? {}).forEach(([k, meta]) => {
+    const existing = byKey.get(k);
+    if (!existing || !existing.hasFile) {
+      byKey.set(k, {
+        key: k,
+        label: existing?.label || (k === 'resume' ? 'Resume / CV' : k.replace(/_/g, ' ')),
+        required: existing?.required ?? k === 'resume',
+        hasFile: true,
+        filename: meta.name,
+        sizeLabel: meta.sizeLabel,
+        mimeType: meta.mimeType,
+        meta,
+      });
+    }
+  });
+
+  if (!byKey.has('resume') && app.resumeName) {
+    byKey.set('resume', {
+      key: 'resume',
+      label: 'Resume / CV',
+      required: true,
+      hasFile: true,
+      filename: app.resumeName,
+      sizeLabel: '',
+      mimeType: 'image/svg+xml',
+      meta: null,
+    });
+  }
+
+  return Array.from(byKey.values());
+}
 
 function renderWorkflowPipelineBadges(stages: WorkflowStage[]): string {
   const pipeline = getPipelineStages(stages);
@@ -1311,46 +1438,133 @@ function renderApplicationDetailView(): string {
                 .join('')}
             </ol>
 
-            <dl class="grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt class="text-xs text-slate-500">Email Address</dt>
-                <dd class="font-medium text-slate-900 mt-0.5">${esc(app.email)}</dd>
-              </div>
-              <div>
-                <dt class="text-xs text-slate-500">Mobile (Firebase OTP)</dt>
-                <dd class="font-mono text-slate-900 mt-0.5">
-                  ${esc(app.mobileNumber)}
-                  <span class="font-sans text-xs ${app.mobileVerified ? 'text-emerald-700' : 'text-amber-700'}">(${app.mobileVerified ? 'Verified' : 'Unverified'})</span>
-                </dd>
-              </div>
-              <div class="col-span-2">
-                <dt class="text-xs text-slate-500">Portfolio / LinkedIn URL</dt>
-                <dd class="text-slate-900 mt-0.5 truncate">
-                  ${
-                    app.portfolioUrl
-                      ? `<a href="${esc(app.portfolioUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline">${esc(app.portfolioUrl)}</a>`
-                      : '<span class="text-slate-400">Not provided</span>'
-                  }
-                </dd>
-              </div>
-              ${
-                app.interviewAt
-                  ? `<div class="col-span-2 pt-2 border-t border-slate-100">
-                      <dt class="text-xs text-slate-500">Scheduled Interview</dt>
-                      <dd class="text-slate-900 mt-0.5 font-medium">${esc(app.interviewAt.replace('T', ' '))} ${app.interviewLocation ? `· ${esc(app.interviewLocation)}` : ''}</dd>
-                    </div>`
-                  : ''
-              }
-            </dl>
+            ${(() => {
+              const appAttachments = resolveApplicationAttachmentItems(app);
+              const resumeAtt = appAttachments.find((a) => a.key === 'resume');
+              const linkedWfEntry =
+                appData.formEntries.find((e) => e.data?.tracking_code === app.trackingCode) ??
+                appData.formEntries.find(
+                  (e) =>
+                    e.submitterEmail.toLowerCase() === app.email.toLowerCase() &&
+                    appData.forms.find((f) => f.id === e.formId)?.slug === 'job-application'
+                );
 
-            ${
-              app.coverLetter
-                ? `<div class="mt-5 pt-5 border-t border-slate-200">
-                    <div class="text-xs font-medium text-slate-500 mb-1.5">Candidate Statement</div>
-                    <p class="text-sm text-slate-700 whitespace-pre-line">${esc(app.coverLetter)}</p>
-                  </div>`
-                : ''
-            }
+              return `
+                ${
+                  linkedWfEntry
+                    ? `<div class="mb-5 p-3.5 rounded-md border border-indigo-200 bg-indigo-50/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div>
+                          <span class="font-semibold text-indigo-950">Automated Post-Submission Workflow (${esc(linkedWfEntry.entryCode)})</span>
+                          <span class="text-indigo-800 ml-1">&middot; ${esc(linkedWfEntry.currentStepName || linkedWfEntry.workflowStatus)}</span>
+                        </div>
+                        <button type="button" data-action="open-workflow-detail" data-entry-id="${linkedWfEntry.id}" class="font-semibold text-indigo-700 hover:underline whitespace-nowrap">Open Workflow Details &rarr;</button>
+                      </div>`
+                    : ''
+                }
+                <dl class="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <dt class="text-xs text-slate-500">Email Address</dt>
+                    <dd class="font-medium text-slate-900 mt-0.5">${esc(app.email)}</dd>
+                  </div>
+                  <div>
+                    <dt class="text-xs text-slate-500">Mobile (Firebase OTP)</dt>
+                    <dd class="font-mono text-slate-900 mt-0.5">
+                      ${esc(app.mobileNumber)}
+                      <span class="font-sans text-xs ${app.mobileVerified ? 'text-emerald-700' : 'text-amber-700'}">(${app.mobileVerified ? 'Verified' : 'Unverified'})</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-xs text-slate-500">Portfolio / LinkedIn URL</dt>
+                    <dd class="text-slate-900 mt-0.5 truncate">
+                      ${
+                        app.portfolioUrl
+                          ? `<a href="${esc(app.portfolioUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline">${esc(app.portfolioUrl)}</a>`
+                          : '<span class="text-slate-400">Not provided</span>'
+                      }
+                    </dd>
+                  </div>
+                  <div>
+                    <dt class="text-xs text-slate-500">Resume / CV</dt>
+                    <dd class="text-slate-900 mt-0.5">
+                      ${
+                        resumeAtt?.hasFile
+                          ? `<div class="flex flex-wrap items-center gap-2">
+                              <span class="font-mono text-xs text-slate-700 truncate">${esc(resumeAtt.filename)}</span>
+                              <button type="button" data-action="view-app-attachment" data-app-id="${app.id}" data-field="resume"
+                                class="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[11px] font-medium text-blue-700 hover:bg-blue-100">View</button>
+                              <button type="button" data-action="download-app-attachment" data-app-id="${app.id}" data-field="resume"
+                                class="px-2 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100">Download</button>
+                            </div>`
+                          : '<span class="text-slate-400">Not uploaded</span>'
+                      }
+                    </dd>
+                  </div>
+                  ${
+                    app.interviewAt
+                      ? `<div class="col-span-2 pt-2 border-t border-slate-100">
+                          <dt class="text-xs text-slate-500">Scheduled Interview</dt>
+                          <dd class="text-slate-900 mt-0.5 font-medium">${esc(app.interviewAt.replace('T', ' '))} ${app.interviewLocation ? `· ${esc(app.interviewLocation)}` : ''}</dd>
+                        </div>`
+                      : ''
+                  }
+                </dl>
+
+                ${
+                  app.coverLetter
+                    ? `<div class="mt-5 pt-5 border-t border-slate-200">
+                        <div class="text-xs font-medium text-slate-500 mb-1.5">Candidate Statement</div>
+                        <p class="text-sm text-slate-700 whitespace-pre-line">${esc(app.coverLetter)}</p>
+                      </div>`
+                    : ''
+                }
+
+                ${
+                  appAttachments.length > 0
+                    ? `<div class="mt-5 pt-5 border-t border-slate-200">
+                        <div class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-3">Application Attachments &amp; Form Files</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          ${appAttachments
+                            .map(
+                              (att) => `
+                            <div class="border border-slate-200 rounded-md p-3 bg-slate-50/60 space-y-2">
+                              <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-semibold text-slate-800">${esc(att.label)}</span>
+                                ${
+                                  att.hasFile && att.sizeLabel
+                                    ? `<span class="text-[11px] font-mono text-slate-500">${esc(att.sizeLabel)}</span>`
+                                    : !att.hasFile
+                                      ? '<span class="text-[11px] text-slate-400">Not uploaded</span>'
+                                      : ''
+                                }
+                              </div>
+                              ${
+                                att.hasFile
+                                  ? `<div class="font-mono text-xs text-slate-700 truncate">${esc(att.filename)}</div>
+                                     ${
+                                       att.meta?.dataUrl && att.meta.mimeType.startsWith('image/')
+                                         ? `<button type="button" data-action="view-app-attachment" data-app-id="${app.id}" data-field="${esc(att.key)}" class="block w-full text-left">
+                                             <img src="${esc(att.meta.dataUrl)}" alt="${esc(att.filename)}" class="max-h-32 w-full object-contain rounded border border-slate-200 bg-white p-1" />
+                                           </button>`
+                                         : ''
+                                     }
+                                     <div class="flex items-center gap-2">
+                                       <button type="button" data-action="view-app-attachment" data-app-id="${app.id}" data-field="${esc(att.key)}"
+                                         class="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-xs font-medium text-blue-700 hover:bg-blue-100">View File</button>
+                                       <button type="button" data-action="download-app-attachment" data-app-id="${app.id}" data-field="${esc(att.key)}"
+                                         class="px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100">Download</button>
+                                     </div>`
+                                  : '<div class="text-xs text-slate-400 italic">No file uploaded</div>'
+                              }
+                            </div>
+                          `
+                            )
+                            .join('')}
+                        </div>
+                      </div>`
+                    : ''
+                }
+              `;
+            })()}
           </div>
 
           <div class="bg-white border border-slate-200 rounded-lg p-6">
@@ -2986,6 +3200,50 @@ function render(): void {
       }">${esc(ui.toast.message)}</div>`
     : '';
 
+  const attachmentModalHtml = ui.previewAttachmentModal
+    ? (() => {
+        const m = ui.previewAttachmentModal;
+        const safeUrl = isSafePreviewDataUrl(m.dataUrl) ? m.dataUrl : '';
+        const isImg = m.mimeType.startsWith('image/');
+        const isPdf = m.mimeType === 'application/pdf';
+        return `
+          <div class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Attachment Preview">
+            <div class="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+              <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4 bg-slate-50">
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">${esc(m.title)}</div>
+                  <div class="font-mono text-sm font-bold text-slate-900 truncate">${esc(m.name)} ${m.sizeLabel ? `<span class="text-xs font-normal text-slate-500">(${esc(m.sizeLabel)})</span>` : ''}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  ${
+                    safeUrl
+                      ? `<a href="${esc(safeUrl)}" download="${esc(m.name)}" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100">Download</a>`
+                      : ''
+                  }
+                  <button type="button" data-action="close-attachment-modal" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Close</button>
+                </div>
+              </div>
+              <div class="p-5 overflow-auto bg-slate-100 flex-1 flex items-center justify-center">
+                ${
+                  !safeUrl
+                    ? '<div class="text-sm text-slate-500">Preview unavailable for this file format.</div>'
+                    : isImg
+                      ? `<img src="${esc(safeUrl)}" alt="${esc(m.name)}" class="max-h-[72vh] max-w-full rounded border border-slate-200 bg-white object-contain shadow-sm" />`
+                      : isPdf
+                        ? `<embed src="${esc(safeUrl)}" type="application/pdf" class="w-full h-[72vh] rounded border border-slate-200 bg-white" />`
+                        : `<div class="bg-white border border-slate-200 rounded-lg p-6 text-center space-y-3 max-w-md">
+                             <div class="font-mono text-sm font-semibold text-slate-800">${esc(m.name)}</div>
+                             <p class="text-xs text-slate-500">Inline browser rendering is available for PDF, image, and text files. Use Download to open this file locally.</p>
+                             <a href="${esc(safeUrl)}" download="${esc(m.name)}" class="inline-block px-4 py-2 rounded-lg brand-btn-primary text-xs font-semibold">Download File</a>
+                           </div>`
+                }
+              </div>
+            </div>
+          </div>
+        `;
+      })()
+    : '';
+
   root.innerHTML = `
     <div class="min-h-screen ${isHorizontal ? 'flex flex-col' : 'flex'} ${theme.canvasBg} text-slate-900">
       ${renderNavigationShell()}
@@ -3000,6 +3258,7 @@ function render(): void {
         </main>
       </div>
     </div>
+    ${attachmentModalHtml}
   `;
 }
 
@@ -3420,6 +3679,70 @@ document.addEventListener('click', (event) => {
         saveAppData(appData);
         showToast(`Workflow restarted from Step 1 for ${entry.entryCode}.`, 'info');
       }
+    } else if (action === 'view-workflow-attachment' || action === 'download-workflow-attachment') {
+      const entryId = Number(actionEl.dataset.entryId ?? 0);
+      const fieldKey = actionEl.dataset.field ?? '';
+      const entry = appData.formEntries.find((e) => e.id === entryId);
+      const form = entry ? appData.forms.find((f) => f.id === entry.formId) : undefined;
+      if (entry && fieldKey) {
+        const items = resolvePreviewEntryAttachments(form, entry);
+        const att = items.find((a) => a.key === fieldKey);
+        if (att && att.hasFile) {
+          const meta: FormAttachmentMeta = att.meta ?? {
+            name: att.filename || fieldKey,
+            sizeLabel: att.sizeLabel,
+            mimeType: 'image/svg+xml',
+            dataUrl: createSampleAttachmentDataUrl(att.label, `${att.filename} · Entry ${entry.entryCode}`),
+          };
+          if (action === 'download-workflow-attachment') {
+            triggerAttachmentDownload(meta);
+          } else {
+            ui.previewAttachmentModal = {
+              title: `${form?.name ?? 'Workflow'} — ${att.label}`,
+              name: meta.name,
+              sizeLabel: meta.sizeLabel,
+              mimeType: meta.mimeType,
+              dataUrl: meta.dataUrl,
+            };
+            render();
+          }
+        } else {
+          showToast('No file has been uploaded for this field yet.', 'info');
+        }
+      }
+    } else if (action === 'view-app-attachment' || action === 'download-app-attachment') {
+      const appId = Number(actionEl.dataset.appId ?? 0);
+      const fieldKey = actionEl.dataset.field ?? 'resume';
+      const app = appData.applications.find((a) => a.id === appId);
+      if (app) {
+        const items = resolveApplicationAttachmentItems(app);
+        const att = items.find((a) => a.key === fieldKey);
+        if (att && att.hasFile) {
+          const meta: FormAttachmentMeta = att.meta ?? {
+            name: att.filename || fieldKey,
+            sizeLabel: att.sizeLabel,
+            mimeType: 'image/svg+xml',
+            dataUrl: createSampleAttachmentDataUrl(`${app.fullName} — ${att.label}`, `${att.filename} · ${app.trackingCode}`),
+          };
+          if (action === 'download-app-attachment') {
+            triggerAttachmentDownload(meta);
+          } else {
+            ui.previewAttachmentModal = {
+              title: `${app.fullName} (${app.trackingCode}) — ${att.label}`,
+              name: meta.name,
+              sizeLabel: meta.sizeLabel,
+              mimeType: meta.mimeType,
+              dataUrl: meta.dataUrl,
+            };
+            render();
+          }
+        } else {
+          showToast('No attachment found for this application field.', 'info');
+        }
+      }
+    } else if (action === 'close-attachment-modal') {
+      ui.previewAttachmentModal = null;
+      render();
     } else if (action === 'apply-sample-query') {
       ui.previewQueryString = actionEl.dataset.query ?? '';
       render();
@@ -4076,7 +4399,7 @@ document.addEventListener('input', (event) => {
   }
 });
 
-document.addEventListener('submit', (event) => {
+document.addEventListener('submit', async (event) => {
   const form = event.target as HTMLFormElement | null;
   if (!form) return;
   event.preventDefault();
@@ -4273,16 +4596,22 @@ document.addEventListener('submit', (event) => {
       submittedData[mobileFieldKey] = mobileNumber;
     }
 
-    fields.forEach((f) => {
-      if (mobileFieldKey && f.key === mobileFieldKey) return;
+    const submittedAttachments: Record<string, FormAttachmentMeta> = {};
+    for (const f of fields) {
+      if (mobileFieldKey && f.key === mobileFieldKey) continue;
       const raw = fd.get(`field__${f.key}`);
       if (raw instanceof File) {
-        submittedData[f.key] =
-          raw.size > 0 && raw.name ? `${raw.name} (${Math.max(1, Math.round(raw.size / 1024))} KB)` : '';
+        if (raw.size > 0 && raw.name) {
+          const meta = await readUploadedFileMeta(raw, f.label);
+          submittedData[f.key] = `${meta.name} (${meta.sizeLabel})`;
+          submittedAttachments[f.key] = meta;
+        } else {
+          submittedData[f.key] = '';
+        }
       } else {
         submittedData[f.key] = String(raw ?? '').trim();
       }
-    });
+    }
 
     const fullName =
       submittedData.full_name ||
@@ -4302,6 +4631,10 @@ document.addEventListener('submit', (event) => {
 
     const nextId = Math.max(0, ...appData.applications.map((a) => a.id)) + 1;
     const trackingCode = `APP-2026-${Math.floor(10000 + Math.random() * 89999)}`;
+    const primaryResumeMeta =
+      submittedAttachments.resume ??
+      submittedAttachments.cv ??
+      Object.values(submittedAttachments)[0];
 
     const newApp: ApplicationRecord = {
       id: nextId,
@@ -4316,6 +4649,8 @@ document.addEventListener('submit', (event) => {
       expectedSalary: '',
       portfolioUrl: submittedData.portfolio_url || submittedData.portfolio || submittedData.linkedin || '',
       coverLetter: submittedData.cover_letter || submittedData.cover_note || '',
+      resumeName: primaryResumeMeta?.name,
+      attachments: submittedAttachments,
       status: initialStage.key,
       createdAt: new Date().toISOString().slice(0, 10),
       history: [
@@ -4351,7 +4686,9 @@ document.addEventListener('submit', (event) => {
           department: submittedData.department || job?.department || '',
           tracking_code: newApp.trackingCode,
         },
-        newApp.fullName || 'Candidate'
+        newApp.fullName || 'Candidate',
+        null,
+        submittedAttachments
       );
       if (confirmation.message) {
         confirmationNote = `${confirmation.message} (Form: ${jobAppForm.name})`;
@@ -4619,17 +4956,30 @@ document.addEventListener('submit', (event) => {
     const hrmsForm = appData.forms.find((f) => f.id === formId);
     if (!hrmsForm) return;
     const submittedData: Record<string, string> = {};
-    hrmsForm.fields.forEach((field) => {
+    const submittedAttachments: Record<string, FormAttachmentMeta> = {};
+    for (const field of hrmsForm.fields) {
       const raw = fd.get(field.key);
       if (raw instanceof File) {
-        submittedData[field.key] =
-          raw.size > 0 && raw.name ? `${raw.name} (${Math.max(1, Math.round(raw.size / 1024))} KB)` : '';
+        if (raw.size > 0 && raw.name) {
+          const meta = await readUploadedFileMeta(raw, field.label);
+          submittedData[field.key] = `${meta.name} (${meta.sizeLabel})`;
+          submittedAttachments[field.key] = meta;
+        } else {
+          submittedData[field.key] = '';
+        }
       } else {
         submittedData[field.key] = String(raw ?? '').trim();
       }
-    });
+    }
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
-    const { entry, confirmation } = executePreviewFormSubmission(appData, hrmsForm, submittedData, actor, parentEntryId);
+    const { entry, confirmation } = executePreviewFormSubmission(
+      appData,
+      hrmsForm,
+      submittedData,
+      actor,
+      parentEntryId,
+      submittedAttachments
+    );
     saveAppData(appData);
     ui.lastFormConfirmation = confirmation;
     ui.selectedWorkflowEntryId = entry.id;
@@ -4642,23 +4992,29 @@ document.addEventListener('submit', (event) => {
     const entryId = Number(form.dataset.entryId ?? 0);
     const entry = appData.formEntries.find((e) => e.id === entryId);
     if (!entry) return;
+    const hrmsForm = appData.forms.find((f) => f.id === entry.formId);
     const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
     const decision = (submitter?.dataset.decision === 'rejected' ? 'rejected' : 'approved') as 'approved' | 'rejected';
     const comments = String(fd.get('comments') ?? '');
     const editedFields: Record<string, string> = {};
-    fd.forEach((v, k) => {
+    const editedAttachments: Record<string, FormAttachmentMeta> = {};
+    for (const [k, v] of fd.entries()) {
       if (k.startsWith('field__')) {
+        const key = k.slice(7);
         if (v instanceof File) {
           if (v.size > 0 && v.name) {
-            editedFields[k.slice(7)] = `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`;
+            const label = hrmsForm?.fields.find((f) => f.key === key)?.label ?? key;
+            const meta = await readUploadedFileMeta(v, label);
+            editedFields[key] = `${meta.name} (${meta.sizeLabel})`;
+            editedAttachments[key] = meta;
           }
         } else {
-          editedFields[k.slice(7)] = String(v).trim();
+          editedFields[key] = String(v).trim();
         }
       }
-    });
+    }
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
-    const msg = processPreviewApproval(appData, entry, decision, comments, editedFields, actor);
+    const msg = processPreviewApproval(appData, entry, decision, comments, editedFields, actor, editedAttachments);
     saveAppData(appData);
     showToast(msg, decision === 'approved' ? 'success' : 'info');
     return;
@@ -4668,21 +5024,27 @@ document.addEventListener('submit', (event) => {
     const entryId = Number(form.dataset.entryId ?? 0);
     const entry = appData.formEntries.find((e) => e.id === entryId);
     if (!entry) return;
+    const hrmsForm = appData.forms.find((f) => f.id === entry.formId);
     const note = String(fd.get('note') ?? '');
     const editedFields: Record<string, string> = {};
-    fd.forEach((v, k) => {
+    const editedAttachments: Record<string, FormAttachmentMeta> = {};
+    for (const [k, v] of fd.entries()) {
       if (k.startsWith('field__')) {
+        const key = k.slice(7);
         if (v instanceof File) {
           if (v.size > 0 && v.name) {
-            editedFields[k.slice(7)] = `${v.name} (${Math.max(1, Math.round(v.size / 1024))} KB)`;
+            const label = hrmsForm?.fields.find((f) => f.key === key)?.label ?? key;
+            const meta = await readUploadedFileMeta(v, label);
+            editedFields[key] = `${meta.name} (${meta.sizeLabel})`;
+            editedAttachments[key] = meta;
           }
         } else {
-          editedFields[k.slice(7)] = String(v).trim();
+          editedFields[key] = String(v).trim();
         }
       }
-    });
+    }
     const actor = `${appData.settings.superAdmin.name} (${getActiveRole(appData).name})`;
-    const msg = processPreviewUserInput(appData, entry, editedFields, note, actor);
+    const msg = processPreviewUserInput(appData, entry, editedFields, note, actor, editedAttachments);
     saveAppData(appData);
     showToast(msg, 'success');
     return;

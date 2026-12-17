@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WorkflowDashboardController extends Controller
@@ -191,8 +192,9 @@ class WorkflowDashboardController extends Controller
         $currentStep = $entry->currentStepConfig();
         $canAct = $entry->isAssignedTo(auth()->user());
         $steps = $entry->form ? $entry->form->workflowSteps() : [];
+        $attachments = FormWorkflowEngine::resolveEntryAttachments($entry);
 
-        return view('workflows.show', compact('entry', 'currentStep', 'canAct', 'steps'));
+        return view('workflows.show', compact('entry', 'currentStep', 'canAct', 'steps', 'attachments'));
     }
 
     public function actApproval(Request $request, FormEntry $entry): RedirectResponse
@@ -216,12 +218,16 @@ class WorkflowDashboardController extends Controller
         $fieldsByKey = collect($entry->form ? $entry->form->fields() : [])->keyBy('key');
         foreach ((array) ($step['editable_fields'] ?? []) as $ek) {
             $fDef = $fieldsByKey->get($ek);
-            if ($fDef && ($fDef['type'] ?? '') === 'file' && $request->hasFile("fields.{$ek}")) {
-                $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($fDef);
-                $request->validate([
-                    "fields.{$ek}" => ['file', 'mimes:' . implode(',', $allowedExt), 'max:10240'],
-                ]);
-                $editedFields[$ek] = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$ek}"), (int) $entry->form_id);
+            if ($fDef && ($fDef['type'] ?? '') === 'file') {
+                if ($request->hasFile("fields.{$ek}")) {
+                    $allowedExt = FormWorkflowEngine::allowedFileExtensionsForField($fDef);
+                    $request->validate([
+                        "fields.{$ek}" => ['file', 'mimes:' . implode(',', $allowedExt), 'max:10240'],
+                    ]);
+                    $editedFields[$ek] = FormWorkflowEngine::storeUploadedFormFile($request->file("fields.{$ek}"), (int) $entry->form_id);
+                } else {
+                    unset($editedFields[$ek]);
+                }
             }
         }
 
@@ -284,23 +290,34 @@ class WorkflowDashboardController extends Controller
     }
 
     /**
-     * Securely serves an uploaded form file stored on the private local disk to authorized workflow reviewers.
+     * Securely serves or previews an uploaded form file stored on the private local disk to authorized workflow reviewers.
      */
-    public function downloadFile(FormEntry $entry, string $field): StreamedResponse
+    public function downloadFile(Request $request, FormEntry $entry, string $field): StreamedResponse|BinaryFileResponse
     {
         abort_unless(preg_match('/^[a-zA-Z0-9_\-]+$/', $field) === 1, 404);
 
-        $entry->load('form');
+        $entry->load(['form', 'jobApplication']);
         $data = is_array($entry->data_json) ? $entry->data_json : [];
         $path = (string) ($data[$field] ?? '');
+        if ($path === '' && ($field === 'resume' || $field === 'cv') && is_string($entry->jobApplication?->resume_path)) {
+            $path = (string) $entry->jobApplication->resume_path;
+        }
 
         abort_unless(
-            $path !== ''
-            && str_starts_with($path, 'form-uploads/')
-            && ! str_contains($path, '..')
-            && Storage::disk('local')->exists($path),
+            FormWorkflowEngine::isSafeAttachmentPath($path) && Storage::disk('local')->exists($path),
             404
         );
+
+        $storageRoot = realpath(Storage::disk('local')->path(''));
+        $absPath = realpath(Storage::disk('local')->path($path));
+        abort_unless($storageRoot !== false && $absPath !== false && str_starts_with($absPath, $storageRoot . DIRECTORY_SEPARATOR), 404);
+
+        if ($request->boolean('inline') && FormWorkflowEngine::isInlineViewableAttachment($path)) {
+            return response()->file($absPath, [
+                'Content-Disposition' => 'inline; filename="' . basename($path) . '"',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
 
         return Storage::disk('local')->download($path, basename($path));
     }

@@ -113,6 +113,9 @@ Route::middleware('installed')->group(function () {
         Route::get('/applications/{application}', [ApplicationController::class, 'show'])
             ->middleware('permission:applications.view')
             ->name('applications.show');
+        Route::get('/applications/{application}/attachments/{field?}', [ApplicationController::class, 'viewAttachment'])
+            ->middleware('permission:applications.view')
+            ->name('applications.attachment');
         Route::post('/applications/{application}/transition', [ApplicationController::class, 'transition'])
             ->middleware('permission:applications.update_status')
             ->name('applications.transition');

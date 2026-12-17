@@ -1,7 +1,9 @@
 import {
   HrmsFormRecord,
+  FormAttachmentMeta,
   FormEntryRecord,
   WorkflowActivityRecord,
+  createSampleAttachmentDataUrl,
   createSeedForms,
   createSeedFormEntries,
 } from './formsWorkflowData.ts';
@@ -341,6 +343,8 @@ export interface ApplicationRecord {
   expectedSalary: string;
   portfolioUrl: string;
   coverLetter: string;
+  resumeName?: string;
+  attachments?: Record<string, FormAttachmentMeta>;
   status: ApplicationStatusKey;
   interviewAt?: string;
   interviewLocation?: string;
@@ -750,6 +754,18 @@ export function createInitialData(): AppData {
         expectedSalary: '$148,000',
         portfolioUrl: 'https://github.com/mchen-php',
         coverLetter: 'Led migration of a legacy ERP to Laravel 11 and MySQL 8, reducing p95 reporting latency by 62%.',
+        resumeName: 'Marcus_Chen_Resume.pdf',
+        attachments: {
+          resume: {
+            name: 'Marcus_Chen_Resume.pdf',
+            sizeLabel: '312 KB',
+            mimeType: 'image/svg+xml',
+            dataUrl: createSampleAttachmentDataUrl(
+              'Marcus Chen — Resume / CV',
+              'Senior Laravel Backend Engineer · APP-2026-48219'
+            ),
+          },
+        },
         status: 'technical_round',
         interviewAt: '2026-12-16T14:00',
         interviewLocation: 'Engineering Panel · Meet Room B',
@@ -982,7 +998,50 @@ export function loadAppData(): AppData {
       const seedWf = createSeedFormEntries();
       parsed.formEntries = Array.isArray(parsed.formEntries) ? parsed.formEntries : seedWf.entries;
       parsed.workflowActivities = Array.isArray(parsed.workflowActivities) ? parsed.workflowActivities : seedWf.activities;
+    } else {
+      parsed.formEntries = parsed.formEntries.map((entry) => {
+        if (entry.id === 101 && !entry.data?.resume) {
+          return {
+            ...entry,
+            data: { ...entry.data, resume: 'Priya_Nair_Resume.pdf (284 KB)' },
+            attachments: {
+              ...(entry.attachments ?? {}),
+              resume: {
+                name: 'Priya_Nair_Resume.pdf',
+                sizeLabel: '284 KB',
+                mimeType: 'image/svg+xml',
+                dataUrl: createSampleAttachmentDataUrl(
+                  'Priya Nair — Curriculum Vitae',
+                  'Senior Laravel Backend Engineer · 6+ yrs PHP 8.3 & MySQL 8'
+                ),
+              },
+            },
+          };
+        }
+        return entry;
+      });
     }
+    parsed.applications = parsed.applications.map((app) => {
+      if (app.id === 1 && !app.resumeName) {
+        return {
+          ...app,
+          resumeName: 'Marcus_Chen_Resume.pdf',
+          attachments: {
+            ...(app.attachments ?? {}),
+            resume: {
+              name: 'Marcus_Chen_Resume.pdf',
+              sizeLabel: '312 KB',
+              mimeType: 'image/svg+xml',
+              dataUrl: createSampleAttachmentDataUrl(
+                'Marcus Chen — Resume / CV',
+                'Senior Laravel Backend Engineer · APP-2026-48219'
+              ),
+            },
+          },
+        };
+      }
+      return app;
+    });
     // Ensure upgraded roles receive workflow permissions seamlessly
     parsed.roles = parsed.roles.map((r) => {
       if (r.slug === 'super-admin') {

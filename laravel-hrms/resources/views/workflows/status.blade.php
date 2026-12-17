@@ -73,7 +73,24 @@
                                 <td class="px-4 py-3.5 text-xs text-slate-600">{{ $entry->submitter_name ?: '—' }}</td>
                             @endif
                             @foreach($displayConfig['displayed_fields'] as $df)
-                                <td class="px-4 py-3.5 text-xs text-slate-600">{{ $entry->data_json[$df] ?? '—' }}</td>
+                                @php $cellVal = $entry->data_json[$df] ?? null; @endphp
+                                <td class="px-4 py-3.5 text-xs text-slate-600">
+                                    @if(\App\Services\FormWorkflowEngine::isSafeAttachmentPath($cellVal))
+                                        <span class="inline-flex items-center gap-1.5">
+                                            <span class="font-mono text-[11px] text-slate-700 truncate max-w-[130px]" title="{{ basename((string) $cellVal) }}">{{ basename((string) $cellVal) }}</span>
+                                            @if(\App\Services\FormWorkflowEngine::isInlineViewableAttachment((string) $cellVal))
+                                                <a href="{{ route('admin.workflows.file', ['entry' => $entry, 'field' => $df, 'inline' => 1]) }}"
+                                                   target="_blank" rel="noopener noreferrer"
+                                                   class="text-blue-700 font-medium hover:underline">View</a>
+                                            @else
+                                                <a href="{{ route('admin.workflows.file', ['entry' => $entry, 'field' => $df]) }}"
+                                                   class="text-slate-700 font-medium hover:underline">Download</a>
+                                            @endif
+                                        </span>
+                                    @else
+                                        {{ $cellVal !== null && $cellVal !== '' ? (is_scalar($cellVal) ? $cellVal : json_encode($cellVal)) : '—' }}
+                                    @endif
+                                </td>
                             @endforeach
                             <td class="px-4 py-3.5 text-xs text-slate-700">{{ $entry->current_step_name ?: 'Finished' }}</td>
                             <td class="px-4 py-3.5 text-xs font-semibold {{ $toneCls }}">{{ $entry->statusLabel() }}</td>

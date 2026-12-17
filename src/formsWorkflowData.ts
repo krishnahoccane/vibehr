@@ -234,6 +234,39 @@ export interface WorkflowActivityRecord {
   timestamp: string;
 }
 
+export interface FormAttachmentMeta {
+  name: string;
+  sizeLabel: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+export function createSampleAttachmentDataUrl(title: string, subtitle: string): string {
+  const clean = (s: string) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .slice(0, 90);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="520" viewBox="0 0 760 520">
+    <rect width="760" height="520" fill="#f8fafc"/>
+    <rect x="40" y="36" width="680" height="448" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+    <rect x="40" y="36" width="680" height="68" rx="10" fill="#1e293b"/>
+    <text x="68" y="76" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#ffffff">${clean(title)}</text>
+    <text x="68" y="138" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="600" fill="#334155">${clean(subtitle)}</text>
+    <line x1="68" y1="164" x2="692" y2="164" stroke="#e2e8f0" stroke-width="1.5"/>
+    <rect x="68" y="190" width="580" height="14" rx="4" fill="#e2e8f0"/>
+    <rect x="68" y="218" width="510" height="14" rx="4" fill="#e2e8f0"/>
+    <rect x="68" y="246" width="550" height="14" rx="4" fill="#e2e8f0"/>
+    <rect x="68" y="294" width="624" height="84" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="86" y="328" font-family="ui-monospace, monospace" font-size="13" fill="#475569">Document verified &amp; attached to HRMS Workflow Entry</text>
+    <text x="86" y="352" font-family="ui-monospace, monospace" font-size="12" fill="#64748b">Use the Download button above to save a local copy.</text>
+    <rect x="68" y="406" width="320" height="12" rx="4" fill="#cbd5e1"/>
+    <rect x="68" y="430" width="240" height="12" rx="4" fill="#cbd5e1"/>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export interface FormEntryRecord {
   id: number;
   entryCode: string;
@@ -242,6 +275,7 @@ export interface FormEntryRecord {
   submitterName: string;
   submitterEmail: string;
   data: Record<string, string>;
+  attachments?: Record<string, FormAttachmentMeta>;
   workflowStatus: EntryWorkflowStatus;
   currentStepId: string | null;
   currentStepName: string | null;
@@ -769,10 +803,23 @@ export function createSeedFormEntries(): { entries: FormEntryRecord[]; activitie
         full_name: 'Priya Nair',
         email: 'priya.nair@example.com',
         mobile_number: '+14155550192',
+        resume: 'Priya_Nair_Resume.pdf (284 KB)',
+        portfolio_url: 'https://linkedin.com/in/priyanair-dev',
         job_title: 'Senior Laravel Backend Engineer',
         department: 'Engineering',
         recruiter_notes: 'Strong Laravel 12 + MySQL scaling background. Passed technical screen.',
         proposed_salary: '$142,000',
+      },
+      attachments: {
+        resume: {
+          name: 'Priya_Nair_Resume.pdf',
+          sizeLabel: '284 KB',
+          mimeType: 'image/svg+xml',
+          dataUrl: createSampleAttachmentDataUrl(
+            'Priya Nair — Curriculum Vitae',
+            'Senior Laravel Backend Engineer · 6+ yrs PHP 8.3 & MySQL 8'
+          ),
+        },
       },
       workflowStatus: 'pending_approval',
       currentStepId: 'step_app_approval',
@@ -823,6 +870,18 @@ export function createSeedFormEntries(): { entries: FormEntryRecord[]; activitie
         start_date: '2027-01-05',
         workstation: 'MacBook Pro',
         emergency_contact: 'Carlos Morales · +1 212-555-0199',
+        id_document: 'Sofia_Morales_ID_Verification.png (410 KB)',
+      },
+      attachments: {
+        id_document: {
+          name: 'Sofia_Morales_ID_Verification.png',
+          sizeLabel: '410 KB',
+          mimeType: 'image/svg+xml',
+          dataUrl: createSampleAttachmentDataUrl(
+            'Government ID Verification',
+            'Sofia Morales · Enterprise Account Executive Onboarding'
+          ),
+        },
       },
       workflowStatus: 'completed',
       currentStepId: null,

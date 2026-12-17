@@ -311,7 +311,7 @@ class FormWorkflowEngine
                         'assignee_users' => [],
                         'dynamic_assignee_field' => '',
                         'instructions' => 'Review candidate resume and enter initial screening notes and proposed compensation band.',
-                        'display_fields' => ['full_name', 'email', 'mobile_number', 'job_title', 'portfolio_url', 'cover_letter'],
+                        'display_fields' => ['full_name', 'email', 'mobile_number', 'resume', 'job_title', 'portfolio_url', 'cover_letter'],
                         'editable_fields' => ['recruiter_notes', 'proposed_salary'],
                         'required_fields' => ['recruiter_notes'],
                         'allow_resubmission' => true,
@@ -334,7 +334,7 @@ class FormWorkflowEngine
                         'assignee_users' => [],
                         'dynamic_assignee_field' => '',
                         'instructions' => 'Review recruiter notes and candidate profile. Approve to trigger Onboarding Form & Offer notification, or Reject with feedback.',
-                        'display_fields' => ['full_name', 'email', 'job_title', 'portfolio_url', 'recruiter_notes', 'proposed_salary'],
+                        'display_fields' => ['full_name', 'email', 'resume', 'job_title', 'portfolio_url', 'recruiter_notes', 'proposed_salary'],
                         'editable_fields' => ['proposed_salary'],
                         'approval_routing' => 'next',
                         'rejection_routing' => 'complete',
@@ -1469,12 +1469,10 @@ class FormWorkflowEngine
 
         $attachFiles = ! empty($config['attach_files']);
         $attachments = [];
-        if ($attachFiles && is_array($entry->data_json)) {
-            foreach ($entry->data_json as $val) {
-                if (is_string($val) && str_starts_with($val, 'form-uploads/') && ! str_contains($val, '..')) {
-                    if (Storage::disk('local')->exists($val)) {
-                        $attachments[] = Storage::disk('local')->path($val);
-                    }
+        if ($attachFiles) {
+            foreach (self::resolveEntryAttachments($entry) as $att) {
+                if (! empty($att['exists']) && ! empty($att['path'])) {
+                    $attachments[] = Storage::disk('local')->path((string) $att['path']);
                 }
             }
         }
@@ -1681,6 +1679,114 @@ class FormWorkflowEngine
     public static function storeUploadedFormFile(UploadedFile $file, int $formId): string
     {
         return (string) $file->store("form-uploads/{$formId}", 'local');
+    }
+
+    public static function isSafeAttachmentPath(mixed $val): bool
+    {
+        if (! is_string($val) || trim($val) === '' || str_contains($val, '..') || str_contains($val, "\0")) {
+            return false;
+        }
+
+        return str_starts_with($val, 'form-uploads/') || str_starts_with($val, 'resumes/');
+    }
+
+    public static function isInlineViewableAttachment(string $path): bool
+    {
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        return in_array($ext, ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'txt'], true);
+    }
+
+    public static function isImageAttachment(string $path): bool
+    {
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        return in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true);
+    }
+
+    /**
+     * Resolves all file/attachment fields (defined on the form, present in entry data, or linked via jobApplication->resume_path).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function resolveEntryAttachments(FormEntry $entry): array
+    {
+        $entry->loadMissing(['form', 'jobApplication']);
+        $data = is_array($entry->data_json) ? $entry->data_json : [];
+        $linkedResume = $entry->jobApplication?->resume_path;
+
+        $items = [];
+        $seenKeys = [];
+        $seenPaths = [];
+
+        $appendItem = function (string $key, string $label, string $path, bool $required = false) use (&$items, &$seenKeys, &$seenPaths) {
+            $seenKeys[$key] = true;
+            $safePath = self::isSafeAttachmentPath($path) ? $path : '';
+            if ($safePath !== '') {
+                $seenPaths[$safePath] = true;
+            }
+            $exists = $safePath !== '' && Storage::disk('local')->exists($safePath);
+            $sizeLabel = '';
+            if ($exists) {
+                try {
+                    $bytes = (int) Storage::disk('local')->size($safePath);
+                    $sizeLabel = $bytes >= 1048576
+                        ? number_format($bytes / 1048576, 2) . ' MB'
+                        : max(1, (int) round($bytes / 1024)) . ' KB';
+                } catch (Throwable) {
+                    $sizeLabel = '';
+                }
+            }
+
+            $items[] = [
+                'key' => $key,
+                'label' => $label,
+                'path' => $safePath,
+                'filename' => $safePath !== '' ? basename($safePath) : ($path !== '' ? basename($path) : ''),
+                'exists' => $exists,
+                'size_label' => $sizeLabel,
+                'is_inline' => $safePath !== '' && self::isInlineViewableAttachment($safePath),
+                'is_image' => $safePath !== '' && self::isImageAttachment($safePath),
+                'required' => $required,
+            ];
+        };
+
+        $fields = $entry->form ? $entry->form->fields() : [];
+        foreach ($fields as $field) {
+            $k = (string) ($field['key'] ?? '');
+            if ($k === '') {
+                continue;
+            }
+            $type = (string) ($field['type'] ?? 'text');
+            $rawVal = $data[$k] ?? '';
+            $isFileField = $type === 'file' || self::isSafeAttachmentPath($rawVal);
+            if (! $isFileField) {
+                continue;
+            }
+
+            $path = is_string($rawVal) ? $rawVal : '';
+            if ($path === '' && ($k === 'resume' || $k === 'cv') && is_string($linkedResume) && $linkedResume !== '') {
+                $path = $linkedResume;
+            }
+
+            $appendItem($k, (string) ($field['label'] ?? Str::headline($k)), $path, ! empty($field['required']));
+        }
+
+        foreach ($data as $k => $v) {
+            $key = (string) $k;
+            if (isset($seenKeys[$key])) {
+                continue;
+            }
+            if (self::isSafeAttachmentPath($v)) {
+                $appendItem($key, Str::headline($key), (string) $v, false);
+            }
+        }
+
+        if (is_string($linkedResume) && self::isSafeAttachmentPath($linkedResume) && ! isset($seenPaths[$linkedResume]) && ! isset($seenKeys['resume'])) {
+            $appendItem('resume', 'Resume / CV', $linkedResume, false);
+        }
+
+        return $items;
     }
 
     /**

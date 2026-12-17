@@ -12,7 +12,10 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ApplicationController extends Controller
 {
@@ -54,9 +57,66 @@ class ApplicationController extends Controller
         $application->load(['jobPosting', 'assignee', 'statusHistories.actor']);
         $pipelineStages = $application->pipelineStages();
         $allowedTransitions = $application->allowedTransitions();
-        $workflowEntry = FormEntry::where('job_application_id', $application->id)->latest()->first();
+        $workflowEntry = FormEntry::with('form')->where('job_application_id', $application->id)->latest()->first();
 
-        return view('applications.show', compact('application', 'pipelineStages', 'allowedTransitions', 'workflowEntry'));
+        if ($workflowEntry) {
+            $attachments = FormWorkflowEngine::resolveEntryAttachments($workflowEntry);
+        } else {
+            $attachments = [];
+            $resumePath = (string) ($application->resume_path ?? '');
+            $safeResume = FormWorkflowEngine::isSafeAttachmentPath($resumePath) ? $resumePath : '';
+            $exists = $safeResume !== '' && Storage::disk('local')->exists($safeResume);
+            $attachments[] = [
+                'key' => 'resume',
+                'label' => 'Resume / CV',
+                'path' => $safeResume,
+                'filename' => $safeResume !== '' ? basename($safeResume) : '',
+                'exists' => $exists,
+                'size_label' => '',
+                'is_inline' => $safeResume !== '' && FormWorkflowEngine::isInlineViewableAttachment($safeResume),
+                'is_image' => $safeResume !== '' && FormWorkflowEngine::isImageAttachment($safeResume),
+                'required' => true,
+            ];
+        }
+
+        return view('applications.show', compact('application', 'pipelineStages', 'allowedTransitions', 'workflowEntry', 'attachments'));
+    }
+
+    /**
+     * Securely previews or downloads an attachment associated with a job application.
+     */
+    public function viewAttachment(Request $request, JobApplication $application, string $field = 'resume'): StreamedResponse|BinaryFileResponse
+    {
+        abort_unless(preg_match('/^[a-zA-Z0-9_\-]+$/', $field) === 1, 404);
+
+        $path = '';
+        if ($field === 'resume' && is_string($application->resume_path) && $application->resume_path !== '') {
+            $path = $application->resume_path;
+        }
+
+        if ($path === '') {
+            $workflowEntry = FormEntry::where('job_application_id', $application->id)->latest()->first();
+            $data = is_array($workflowEntry?->data_json) ? $workflowEntry->data_json : [];
+            $path = (string) ($data[$field] ?? '');
+        }
+
+        abort_unless(
+            FormWorkflowEngine::isSafeAttachmentPath($path) && Storage::disk('local')->exists($path),
+            404
+        );
+
+        $storageRoot = realpath(Storage::disk('local')->path(''));
+        $absPath = realpath(Storage::disk('local')->path($path));
+        abort_unless($storageRoot !== false && $absPath !== false && str_starts_with($absPath, $storageRoot . DIRECTORY_SEPARATOR), 404);
+
+        if ($request->boolean('inline') && FormWorkflowEngine::isInlineViewableAttachment($path)) {
+            return response()->file($absPath, [
+                'Content-Disposition' => 'inline; filename="' . basename($path) . '"',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+        return Storage::disk('local')->download($path, basename($path));
     }
 
     /**

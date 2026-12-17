@@ -5,6 +5,7 @@ import {
   CONDITION_OPERATOR_LABELS,
   ConditionOperator,
   EntryWorkflowStatus,
+  FormAttachmentMeta,
   FormConfirmationRule,
   FormEntryRecord,
   FormFieldDef,
@@ -21,6 +22,59 @@ import {
   mapIncomingWebhookPayload,
   resolveFormQueryPrefill,
 } from './formsWorkflowData.ts';
+
+export interface PreviewAttachmentItem {
+  key: string;
+  label: string;
+  required: boolean;
+  hasFile: boolean;
+  filename: string;
+  sizeLabel: string;
+  mimeType: string;
+  meta: FormAttachmentMeta | null;
+}
+
+export function resolvePreviewEntryAttachments(
+  form: HrmsFormRecord | undefined,
+  entry: FormEntryRecord
+): PreviewAttachmentItem[] {
+  const items: PreviewAttachmentItem[] = [];
+  const seen = new Set<string>();
+  const attachmentsMap = entry.attachments ?? {};
+
+  const pushItem = (key: string, label: string, required: boolean) => {
+    seen.add(key);
+    const meta = attachmentsMap[key] ?? null;
+    const rawVal = (entry.data[key] ?? '').trim();
+    const hasFile = Boolean(meta?.name || rawVal);
+    const fallbackName = rawVal.replace(/\s*\(\d+\s*(?:KB|MB)\)\s*$/i, '').trim() || rawVal;
+    const sizeMatch = rawVal.match(/\((\d+(?:\.\d+)?\s*(?:KB|MB))\)/i);
+    items.push({
+      key,
+      label,
+      required,
+      hasFile,
+      filename: meta?.name || fallbackName,
+      sizeLabel: meta?.sizeLabel || (sizeMatch ? sizeMatch[1] : ''),
+      mimeType: meta?.mimeType || '',
+      meta,
+    });
+  };
+
+  (form?.fields ?? []).forEach((f) => {
+    if (f.type === 'file' || Boolean(attachmentsMap[f.key])) {
+      pushItem(f.key, f.label || f.key, Boolean(f.required));
+    }
+  });
+
+  Object.keys(attachmentsMap).forEach((k) => {
+    if (!seen.has(k)) {
+      pushItem(k, k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), false);
+    }
+  });
+
+  return items;
+}
 
 export type FormSettingsTab = 'submission' | 'confirmations' | 'notifications' | 'workflow' | 'webhooks';
 export type WorkflowDashTab = 'inbox' | 'submit' | 'status' | 'activity' | 'reports';
@@ -371,7 +425,8 @@ export function executePreviewFormSubmission(
   form: HrmsFormRecord,
   submittedData: Record<string, string>,
   actorName: string,
-  parentEntryId: number | null = null
+  parentEntryId: number | null = null,
+  attachments: Record<string, FormAttachmentMeta> = {}
 ): { entry: FormEntryRecord; confirmation: FormConfirmationResult } {
   const company = data.settings.companyName || 'Your Company';
   const entryId = nextId(data.formEntries);
@@ -391,6 +446,7 @@ export function executePreviewFormSubmission(
       submittedData.employee_email ||
       'submitter@company.com',
     data: { ...submittedData },
+    attachments: { ...attachments },
     workflowStatus: 'in_progress',
     currentStepId: null,
     currentStepName: null,
@@ -485,7 +541,8 @@ export function processPreviewApproval(
   decision: 'approved' | 'rejected',
   comments: string,
   editedFields: Record<string, string>,
-  actorName: string
+  actorName: string,
+  editedAttachments: Record<string, FormAttachmentMeta> = {}
 ): string {
   const form = data.forms.find((f) => f.id === entry.formId);
   if (!form || !entry.currentStepId) return 'Workflow step is no longer active.';
@@ -496,6 +553,9 @@ export function processPreviewApproval(
   Object.entries(editedFields).forEach(([k, v]) => {
     entry.data[k] = v;
   });
+  if (Object.keys(editedAttachments).length > 0) {
+    entry.attachments = { ...(entry.attachments ?? {}), ...editedAttachments };
+  }
   entry.updatedAt = nowStamp();
 
   const company = data.settings.companyName || 'Your Company';
@@ -559,7 +619,8 @@ export function processPreviewUserInput(
   entry: FormEntryRecord,
   editedFields: Record<string, string>,
   note: string,
-  actorName: string
+  actorName: string,
+  editedAttachments: Record<string, FormAttachmentMeta> = {}
 ): string {
   const form = data.forms.find((f) => f.id === entry.formId);
   if (!form || !entry.currentStepId) return 'Workflow step is no longer active.';
@@ -570,6 +631,9 @@ export function processPreviewUserInput(
   Object.entries(editedFields).forEach(([k, v]) => {
     entry.data[k] = v;
   });
+  if (Object.keys(editedAttachments).length > 0) {
+    entry.attachments = { ...(entry.attachments ?? {}), ...editedAttachments };
+  }
   entry.updatedAt = nowStamp();
 
   const updatedKeys = Object.keys(editedFields);
@@ -2357,6 +2421,7 @@ export function renderWorkflowDashboardView(
                 <th class="px-4 py-3">Entry</th>
                 <th class="px-4 py-3">Form</th>
                 ${filters.showSubmitter ? '<th class="px-4 py-3">Submitter</th>' : ''}
+                <th class="px-4 py-3">Attachments</th>
                 <th class="px-4 py-3">Current Step</th>
                 <th class="px-4 py-3">Status</th>
                 ${filters.showLastUpdated ? '<th class="px-4 py-3">Last Updated</th>' : ''}
@@ -2367,11 +2432,24 @@ export function renderWorkflowDashboardView(
               ${filtered
                 .map((e) => {
                   const form = data.forms.find((f) => f.id === e.formId);
+                  const atts = resolvePreviewEntryAttachments(form, e).filter((a) => a.hasFile);
+                  const firstAtt = atts[0];
                   return `
                   <tr class="hover:bg-slate-50/70">
                     <td class="px-4 py-3 font-mono font-bold text-slate-800">${esc(e.entryCode)}</td>
                     <td class="px-4 py-3 font-semibold text-slate-800">${esc(form?.name || 'Form')}</td>
                     ${filters.showSubmitter ? `<td class="px-4 py-3 text-slate-600">${esc(e.submitterName)}<div class="text-[11px] text-slate-400">${esc(e.submitterEmail)}</div></td>` : ''}
+                    <td class="px-4 py-3">
+                      ${
+                        firstAtt
+                          ? `<button type="button" data-action="view-workflow-attachment" data-entry-id="${e.id}" data-field="${esc(firstAtt.key)}"
+                              class="inline-flex items-center gap-1 text-blue-700 font-medium hover:underline">
+                              <span class="font-mono text-[11px] truncate max-w-[140px]">${esc(firstAtt.filename)}</span>
+                              ${atts.length > 1 ? `<span class="text-[10px] text-slate-500">(+${atts.length - 1})</span>` : ''}
+                            </button>`
+                          : '<span class="text-slate-400">—</span>'
+                      }
+                    </td>
                     <td class="px-4 py-3 text-slate-700">${esc(e.currentStepName || '—')}</td>
                     <td class="px-4 py-3">${statusBadge(e.workflowStatus)}</td>
                     ${filters.showLastUpdated ? `<td class="px-4 py-3 text-slate-500">${esc(e.updatedAt)}</td>` : ''}
@@ -2526,6 +2604,38 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
   const form = data.forms.find((f) => f.id === entry.formId);
   const currentStep = form?.workflow.steps.find((s) => s.id === entry.currentStepId);
   const activities = data.workflowActivities.filter((a) => a.entryId === entry.id);
+  const attachmentItems = resolvePreviewEntryAttachments(form, entry);
+  const attachmentByKey = new Map<string, PreviewAttachmentItem>(attachmentItems.map((a) => [a.key, a]));
+  const uploadedAttachments = attachmentItems.filter((a) => a.hasFile);
+
+  const attachedFilesQuickBox =
+    uploadedAttachments.length > 0
+      ? `<div class="bg-white border border-slate-200 rounded-lg p-3 space-y-2">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Attached Files (${uploadedAttachments.length})</div>
+          ${uploadedAttachments
+            .map(
+              (att) => `
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <span class="font-semibold text-slate-800">${esc(att.label)}:</span>
+                <span class="font-mono text-[11px] text-slate-600 truncate">${esc(att.filename)}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(att.key)}"
+                  class="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-700 hover:bg-blue-100">
+                  View
+                </button>
+                <button type="button" data-action="download-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(att.key)}"
+                  class="px-2.5 py-1 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100">
+                  Download
+                </button>
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>`
+      : '';
 
   let actionPanelHtml = '';
   if (currentStep && entry.workflowStatus === 'pending_approval') {
@@ -2537,22 +2647,35 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
           <h3 class="text-base font-bold text-slate-900 mt-0.5">${esc(currentStep.name)}</h3>
           ${currentStep.instructions ? `<p class="text-xs text-slate-600 mt-1">${esc(currentStep.instructions)}</p>` : ''}
         </div>
+        ${attachedFilesQuickBox}
         ${
           editableDefs.length > 0
             ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 ${editableDefs
-                  .map(
-                    (f) => `
+                  .map((f) => {
+                    const curAtt = attachmentByKey.get(f.key);
+                    return `
                   <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)} (Editable)</label>
                     ${
                       f.type === 'file'
-                        ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />`
+                        ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />
+                           ${
+                             curAtt && curAtt.hasFile
+                               ? `<div class="flex items-center justify-between gap-2 mt-1.5 text-[11px] bg-white border border-slate-200 rounded px-2.5 py-1.5">
+                                    <span class="font-mono text-slate-700 truncate">${esc(curAtt.filename)}</span>
+                                    <span class="flex items-center gap-2 shrink-0">
+                                      <button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(f.key)}" class="text-blue-700 font-semibold hover:underline">View</button>
+                                      <button type="button" data-action="download-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(f.key)}" class="text-slate-700 font-medium hover:underline">Download</button>
+                                    </span>
+                                  </div>`
+                               : ''
+                           }`
                         : `<input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />`
                     }
                   </div>
-                `
-                  )
+                `;
+                  })
                   .join('')}
               </div>`
             : ''
@@ -2583,22 +2706,35 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
           <h3 class="text-base font-bold text-slate-900 mt-0.5">${esc(currentStep.name)}</h3>
           ${currentStep.instructions ? `<p class="text-xs text-slate-600 mt-1">${esc(currentStep.instructions)}</p>` : ''}
         </div>
+        ${attachedFilesQuickBox}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           ${editableDefs
-            .map(
-              (f) => `
-            <div class="${f.type === 'textarea' ? 'md:col-span-2' : ''}">
+            .map((f) => {
+              const curAtt = attachmentByKey.get(f.key);
+              return `
+            <div class="${f.type === 'textarea' || f.type === 'file' ? 'md:col-span-2' : ''}">
               <label class="block text-xs font-semibold text-slate-700 mb-1">${esc(f.label)}</label>
               ${
                 f.type === 'textarea'
                   ? `<textarea name="field__${esc(f.key)}" rows="2" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">${esc(entry.data[f.key] ?? '')}</textarea>`
                   : f.type === 'file'
-                    ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />${entry.data[f.key] ? `<p class="text-[11px] text-slate-500 mt-1">Current: ${esc(entry.data[f.key])}</p>` : ''}`
+                    ? `<input type="file" name="field__${esc(f.key)}" accept="${esc(getSafeAllowedExtensions(f.options).map((e) => `.${e}`).join(','))}" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-slate-300 file:bg-white" />
+                       ${
+                         curAtt && curAtt.hasFile
+                           ? `<div class="flex items-center justify-between gap-2 mt-1.5 text-[11px] bg-white border border-slate-200 rounded px-2.5 py-1.5">
+                                <span class="font-mono text-slate-700 truncate">${esc(curAtt.filename)}</span>
+                                <span class="flex items-center gap-2 shrink-0">
+                                  <button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(f.key)}" class="text-blue-700 font-semibold hover:underline">View</button>
+                                  <button type="button" data-action="download-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(f.key)}" class="text-slate-700 font-medium hover:underline">Download</button>
+                                </span>
+                              </div>`
+                           : ''
+                       }`
                     : `<input name="field__${esc(f.key)}" value="${esc(entry.data[f.key] ?? '')}" class="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" />`
               }
             </div>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
         <div>
@@ -2746,28 +2882,128 @@ export function renderWorkflowDetailView(data: AppData, entryId: number): string
 
       ${actionPanelHtml}
 
+      ${(() => {
+        const displayList: Array<{ key: string; label: string; value: string; isFile: boolean }> = [];
+        const seenDisp = new Set<string>();
+        (form?.fields ?? []).forEach((f) => {
+          seenDisp.add(f.key);
+          const hasData = Object.prototype.hasOwnProperty.call(entry.data, f.key);
+          const att = attachmentByKey.get(f.key);
+          if (hasData || f.type === 'file' || att) {
+            displayList.push({
+              key: f.key,
+              label: f.label || f.key,
+              value: entry.data[f.key] ?? att?.filename ?? '',
+              isFile: f.type === 'file' || Boolean(att),
+            });
+          }
+        });
+        Object.entries(entry.data).forEach(([k, v]) => {
+          if (!seenDisp.has(k)) {
+            const att = attachmentByKey.get(k);
+            displayList.push({
+              key: k,
+              label: att?.label || k.replace(/_/g, ' '),
+              value: v,
+              isFile: Boolean(att),
+            });
+          }
+        });
+
+        const attachmentsSection =
+          attachmentItems.length > 0
+            ? `<div class="bg-white rounded-xl border border-slate-200 p-5">
+                <div class="flex items-center justify-between gap-2 mb-3">
+                  <h3 class="text-sm font-bold text-slate-900">Attachments &amp; Uploaded Files (${attachmentItems.length})</h3>
+                  <span class="text-[11px] text-slate-500">${uploadedAttachments.length} available to preview/download</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  ${attachmentItems
+                    .map(
+                      (att) => `
+                    <div class="border border-slate-200 rounded-lg p-3.5 bg-slate-50/60 flex flex-col justify-between gap-3">
+                      <div class="space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-xs font-semibold text-slate-800">${esc(att.label)}</span>
+                          ${
+                            att.hasFile && att.sizeLabel
+                              ? `<span class="text-[11px] font-mono text-slate-500">${esc(att.sizeLabel)}</span>`
+                              : !att.hasFile
+                                ? '<span class="text-[11px] text-slate-400">Empty</span>'
+                                : ''
+                          }
+                        </div>
+                        ${
+                          att.hasFile
+                            ? `<div class="font-mono text-xs text-slate-700 truncate" title="${esc(att.filename)}">${esc(att.filename)}</div>`
+                            : '<div class="text-xs text-slate-400 italic">No file uploaded for this field</div>'
+                        }
+                        ${
+                          att.hasFile && att.meta?.dataUrl && att.meta.mimeType.startsWith('image/')
+                            ? `<button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(att.key)}" class="block w-full text-left pt-1">
+                                <img src="${esc(att.meta.dataUrl)}" alt="${esc(att.filename)}" class="max-h-36 w-full object-contain rounded border border-slate-200 bg-white p-1" />
+                              </button>`
+                            : ''
+                        }
+                      </div>
+                      ${
+                        att.hasFile
+                          ? `<div class="flex items-center gap-2 pt-1 border-t border-slate-200">
+                              <button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(att.key)}"
+                                class="flex-1 px-3 py-1.5 rounded border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                                View File
+                              </button>
+                              <button type="button" data-action="download-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(att.key)}"
+                                class="flex-1 px-3 py-1.5 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100">
+                                Download
+                              </button>
+                            </div>`
+                          : ''
+                      }
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            : '';
+
+        return `
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5">
-          <h3 class="text-sm font-bold text-slate-900 mb-3">Submitted Entry Data</h3>
-          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            ${Object.entries(entry.data)
-              .map(([k, v]) => {
-                const fieldMeta = form?.fields.find((f) => f.key === k);
-                const isFile = fieldMeta?.type === 'file';
-                return `
-              <div class="bg-slate-50 border border-slate-100 rounded-lg p-3">
-                <dt class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">${esc(fieldMeta?.label || k.replace(/_/g, ' '))}</dt>
-                <dd class="text-slate-900 font-medium mt-1 whitespace-pre-wrap">${
-                  isFile && v
-                    ? `<span class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-slate-300 bg-white font-mono text-[11px] text-slate-800">${esc(v)}</span>`
-                    : esc(v || '—')
-                }</dd>
-              </div>
-            `;
-              })
-              .join('')}
-          </dl>
-        </div>
+        <div class="lg:col-span-2 space-y-5">
+          <div class="bg-white rounded-xl border border-slate-200 p-5">
+            <h3 class="text-sm font-bold text-slate-900 mb-3">Submitted Entry Data</h3>
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              ${displayList
+                .map((item) => {
+                  const att = attachmentByKey.get(item.key);
+                  return `
+                <div class="bg-slate-50 border border-slate-100 rounded-lg p-3">
+                  <dt class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">${esc(item.label)}</dt>
+                  <dd class="text-slate-900 font-medium mt-1 whitespace-pre-wrap">${
+                    item.isFile
+                      ? att?.hasFile || item.value
+                        ? `<div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-mono text-[11px] text-slate-800 truncate">${esc(att?.filename || item.value)}</span>
+                            <span class="flex items-center gap-1.5 shrink-0">
+                              <button type="button" data-action="view-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(item.key)}"
+                                class="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-700 hover:bg-blue-100">View</button>
+                              <button type="button" data-action="download-workflow-attachment" data-entry-id="${entry.id}" data-field="${esc(item.key)}"
+                                class="px-2 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-100">Download</button>
+                            </span>
+                          </div>`
+                        : '<span class="text-xs text-slate-400 italic font-normal">No file uploaded</span>'
+                      : esc(item.value || '—')
+                  }</dd>
+                </div>
+              `;
+                })
+                .join('')}
+            </dl>
+          </div>
+          ${attachmentsSection}
+        </div>`;
+      })()}
 
         <div class="bg-white rounded-xl border border-slate-200 p-5">
           <h3 class="text-sm font-bold text-slate-900 mb-3">Approval & Activity History (${activities.length})</h3>
